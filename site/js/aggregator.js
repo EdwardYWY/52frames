@@ -97,7 +97,22 @@ export function summarizeMovies(showtimes) {
   return [...groupByMovie(showtimes)].map(([key, shows]) => {
     const withRuntime = shows.find((s) => s.duration_mins) || shows[0];
     const language = normalizeLanguage(shows.find((s) => s.language)?.language);
-    let title = shows.map((s) => s.movie_title).sort((a, b) => a.length - b.length || cmp(a, b))[0];
+    let title = shows[0].movie_title;
+    const byChain = new Map();
+    const venues = new Set();
+    for (const show of shows) {
+      const candidate = show.movie_title;
+      if (candidate.length < title.length || (candidate.length === title.length && candidate < title)) title = candidate;
+      venues.add(`${show.chain}|${show.cinema_name}`);
+      let info = byChain.get(show.chain);
+      if (!info) {
+        info = { subtitles: null, info_url: "" };
+        byChain.set(show.chain, info);
+      }
+      if (!info.subtitles?.length && Array.isArray(show.subtitles)) info.subtitles = show.subtitles;
+      if (!info.info_url && show.info_url) info.info_url = show.info_url;
+    }
+    const chains = [...byChain.keys()].sort();
     if (language && versions.get(shows[0].movie_key).size > 1) {
       const suffix = /\s*\(([^()]*)\)\s*$/.exec(title);
       if (suffix && normalizeLanguage(suffix[1]).toLowerCase() === language.toLowerCase()) title = title.slice(0, suffix.index).trim();
@@ -109,19 +124,13 @@ export function summarizeMovies(showtimes) {
       duration_mins: withRuntime.duration_mins,
       rating: shows.find((s) => s.rating)?.rating || "",
       language,
-      chains: [...new Set(shows.map((s) => s.chain))].sort(),
+      chains,
       showCount: shows.length,
-      cinemaCount: new Set(shows.map((s) => `${s.chain}|${s.cinema_name}`)).size,
+      cinemaCount: venues.size,
       firstStart: shows[0].start,
       posters: posterCandidates(shows),
       // Per chain: subtitles (null = not known) and the chain's page about the movie.
-      byChain: Object.fromEntries(
-        [...new Set(shows.map((s) => s.chain))].sort().map((chain) => {
-          const own = shows.filter((s) => s.chain === chain);
-          const known = own.find((s) => Array.isArray(s.subtitles) && s.subtitles.length) || own.find((s) => Array.isArray(s.subtitles));
-          return [chain, { subtitles: known ? known.subtitles : null, info_url: own.find((s) => s.info_url)?.info_url || "" }];
-        }),
-      ),
+      byChain: Object.fromEntries(chains.map(chain => [chain, byChain.get(chain)])),
       shows,
     };
   });

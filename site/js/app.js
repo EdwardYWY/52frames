@@ -2,14 +2,13 @@
 // sheet with its schedule, and a panel to manage starred cinemas. Fetching and parsing live in providers.js; grouping and caching in
 // aggregator.js.
 
-import { collectShowtimes, createCache, filterShowtimes, lightPosters, summarizeMovies, uniqueShows } from "./aggregator.js?v=32";
-import { REGIONS, movieGroupKey, distanceKm, normalizeLanguage, normalizeTitle, todayMyt } from "./models.js?v=32";
+import { collectShowtimes, createCache, filterShowtimes, lightPosters, summarizeMovies, uniqueShows } from "./aggregator.js?v=34";
+import { REGIONS, movieGroupKey, distanceKm, todayMyt } from "./models.js?v=32";
 import { GSC_PREMIUM_HALL_GROUPS, TGV_LOCATIONS, TGV_NAMES } from "./places.js?v=32";
 import { createProviders, domParseXml } from "./providers.js?v=32";
 import { enhanceSelect } from "./select.js?v=32";
-import { collectCatalogue } from "./catalog.js?v=32";
-import { browseMovies, isConcert, screeningLabel, overnightLabel } from "./browse.js?v=32";
-import { loadSnapshot } from "./snapshot.js?v=32";
+import { createMovieSearch, isConcert, screeningLabel, overnightLabel } from "./browse.js?v=34";
+import { loadSnapshot } from "./snapshot.js?v=33";
 import { hallLabel, hallTypes, sortHallTypes } from "./halls.js?v=32";
 import { enableSeatPreview } from "./seatmap.js?v=32";
 // Keep early interactions while the optional module loads, without delaying the app.
@@ -104,13 +103,23 @@ const indexes = new WeakMap();
 function indexOf(shows) {
   let index = indexes.get(shows);
   if (!index || index.size !== shows.length) {
-    index = { size: shows.length, byMovie: new Map(), byDay: new Map(), byVenue: new Map() };
-    const add = (map, key, show) => (map.get(key) || map.set(key, []).get(key)).push(show);
-    for (const show of shows) {
-      add(index.byMovie, movieGroupKey(show), show);
-      add(index.byDay, show.business_date, show);
-      add(index.byVenue, venueKey(show), show);
+    // Movie and date lookups are needed at different points in navigation.
+    function buckets(keyOf) {
+      const map = new Map();
+      for (const show of shows) {
+        const key = keyOf(show);
+        const list = map.get(key);
+        if (list) list.push(show);
+        else map.set(key, [show]);
+      }
+      return map;
     }
+    let movies, days;
+    index = {
+      size: shows.length,
+      get byMovie() { return movies ??= buckets(movieGroupKey); },
+      get byDay() { return days ??= buckets(show => show.business_date); },
+    };
     indexes.set(shows, index);
   }
   return index;
@@ -122,11 +131,9 @@ const movieDates = (shows, key, keep) => [...new Set((indexOf(shows).byMovie.get
 /** The booking dates in `shows` from today on. */
 const upcomingDates = (shows) => [...indexOf(shows).byDay.keys()].filter((d) => d >= todayMyt()).sort();
 
-/** The shows on the shared date, or from today on when it's "All". */
+/** Both the movie and cinema lists apply their own cutoff for past dates. */
 function onPickedDate(shows) {
-  if (state.date) return indexOf(shows).byDay.get(state.date) || [];
-  const today = todayMyt();
-  return shows.filter((s) => s.business_date >= today);
+  return state.date ? indexOf(shows).byDay.get(state.date) || [] : shows;
 }
 
 /** Text as searched: case, stars and punctuation don't matter. */
@@ -240,14 +247,18 @@ function dateParts(iso) {
   return parts;
 }
 
+const dateFormatter = options => new Intl.DateTimeFormat("en-GB", { ...options, timeZone: "UTC" });
+const weekdayFormat = dateFormatter({ weekday: "short" });
+const monthFormat = dateFormatter({ month: "short" });
+const longFormat = dateFormatter({ weekday: "long", day: "numeric", month: "long" });
+
 function formatDateParts(iso) {
   const d = new Date(`${iso}T00:00:00Z`);
-  const fmt = (opts) => d.toLocaleDateString("en-GB", { ...opts, timeZone: "UTC" });
   return {
-    weekday: fmt({ weekday: "short" }),
+    weekday: weekdayFormat.format(d),
     day: d.getUTCDate(),
-    month: fmt({ month: "short" }),
-    long: fmt({ weekday: "long", day: "numeric", month: "long" }),
+    month: monthFormat.format(d),
+    long: longFormat.format(d),
   };
 }
 
@@ -507,6 +518,12 @@ function renderDateStrip(strip, name, date) {
   const dates = movieDates(state.main.shows, state.movieKey, matchesSheetStart());
   if (!dates.includes(date)) dates.push(date);
   dates.sort();
+  const sig = `${todayMyt()}|${dates.join(",")}`;
+  if (strip.dataset.sig === sig) {
+    for (const input of strip.querySelectorAll("input")) input.checked = input.value === date;
+    return;
+  }
+  strip.dataset.sig = sig;
   strip.replaceChildren(...dates.map(iso => {
     const p = dateParts(iso);
     return el("label", { class: "day", title: p.long },
@@ -535,7 +552,12 @@ function renderPickStrip(strip, name, dates) {
     );
     // A strip rebuilt with a later date picked (another page, a new day) shows that date.
     const picked = state.date && strip.querySelector(`input[value="${state.date}"]`)?.closest(".day");
-    strip.scrollLeft = picked ? picked.offsetLeft - strip.clientWidth / 2 + picked.offsetWidth / 2 : 0;
+    // Measure after the rest of the page is in place, avoiding a second synchronous layout.
+    if (picked) requestAnimationFrame(() => {
+      if (picked.isConnected && picked.querySelector("input").checked) {
+        strip.scrollLeft = picked.offsetLeft - strip.clientWidth / 2 + picked.offsetWidth / 2;
+      }
+    });
   }
   for (const input of strip.querySelectorAll("input")) input.checked = input.value === state.date;
 }
@@ -664,7 +686,8 @@ function fillHallSelect(select, shows) {
   // Nothing listed yet (still loading): keep the choice, e.g. the one the movie view starts from.
   if (!shows.length) return;
   const keep = chosenValues(select);
-  const present = new Set(shows.flatMap((s) => hallTypes(s.experience)));
+  const experiences = new Set(shows.map(s => s.experience));
+  const present = new Set([...experiences].flatMap(code => hallTypes(code)));
   const types = sortHallTypes(present);
   const sig = types.join("|");
   if (select.dataset.sig !== sig) {
@@ -758,7 +781,6 @@ async function load(view = state.main) {
       /could not load cinemas/.test(e) ? chains.some((c) => e.startsWith(c)) : view.cinemas.some((c) => e.startsWith(`${c.chain} ${c.name}:`)),
     );
     rememberCinemaPlaces(view.cinemas);
-    rememberPlaces(view.shows);
     view.progress = { done: view.cinemas.length, total: view.cinemas.length };
     view.source = snap.generatedAt;
     view.stale = Boolean(snap.stale);
@@ -768,6 +790,8 @@ async function load(view = state.main) {
 
   try {
     if (view === state.main) {
+      const { collectCatalogue } = await import("./catalog.js?v=34");
+      if (!current()) return;
       const result = await collectCatalogue({ parseXml: domParseXml, chains, region, signal: controller.signal,
         onProgress: progress => { if (current()) { view.progress = progress; scheduleRender(); } } });
       if (!current()) return;
@@ -844,7 +868,14 @@ function finishLoad(view) {
 let snapshotPromise = null;
 // Premium halls are folded into their cinemas once, as the snapshot arrives.
 const snapshotOnce = () =>
-  (snapshotPromise ??= loadSnapshot().then((snap) => snap && { ...snap, cinemas: foldCinemas(snap.cinemas), showtimes: foldShows(snap.showtimes) }));
+  (snapshotPromise ??= loadSnapshot({
+    fetch: window.showtimesRequest ? () => window.showtimesRequest : undefined,
+  }).then((snap) => {
+    if (!snap) return null;
+    state.snap = { ...snap, cinemas: foldCinemas(snap.cinemas), showtimes: foldShows(snap.showtimes) };
+    rememberCinemaPlaces(state.snap.cinemas);
+    return state.snap;
+  }));
 
 let renderQueued = false;
 function scheduleRender() {
@@ -900,8 +931,12 @@ function renderStatus() {
 const cards = new Map(); // movie key -> card element, reused so posters don't reload
 const GRID_SIZES = "(max-width: 560px) 46vw, (max-width: 1100px) 24vw, 220px";
 
+const cardState = new WeakMap();
 function movieCard(summary) {
   let card = cards.get(summary.key);
+  const previous = cardState.get(card);
+  const wide = matchMedia("(min-width: 861px)").matches;
+  if (previous?.summary === summary && previous.wide === wide) return card;
   if (!card) {
     card = el(
       "a",
@@ -911,6 +946,7 @@ function movieCard(summary) {
     );
     cards.set(summary.key, card);
   }
+  cardState.set(card, { summary, wide });
   const img = card.querySelector("img");
   if (img) img.alt = `${summary.title} poster`;
   if (img) setPoster(img, smallPosters(summary));
@@ -933,49 +969,67 @@ function movieCard(summary) {
 /** Search text, normalised like titles are (tags, case and punctuation don't matter). */
 const searchText = () => $("q").value.trim();
 
-function matchesSearch(show, query) {
-  if (!query) return true;
-  const raw = query.toLowerCase();
-  const key = normalizeTitle(query);
-  if (show.movie_title.toLowerCase().includes(raw) || (key && show.movie_key.includes(key))) return true;
-  // The language as either chain writes it: "CAN" or "Cantonese" finds both chains' Cantonese shows.
-  const language = normalizeLanguage(show.language).toLowerCase();
-  // Matches from the start of a word, so "IND" finds Bahasa Indonesia but not Hindi.
-  if (raw.length < 2 || !language) return false;
-  return normalizeLanguage(raw).toLowerCase() === language || language.startsWith(raw) || language.split(/[\s/]+/).some((w) => w.startsWith(raw));
-}
-
+let gridSearch = { shows: null, days: new Map() };
 // What the grid was last drawn from: render() runs on every change, including ones in the movie
 // view, and rebuilding ~150 cards from ~20k shows each time made the movie view lag.
 let gridDrawn = { shows: null, sig: "" };
 let titlesOf = { shows: null, titles: new Map() };
 
+// Title selection only needs each spelling and language once, regardless of screening count.
+function movieTitles(shows) {
+  const examples = [];
+  for (const group of indexOf(shows).byMovie.values()) {
+    const seen = new Set();
+    for (const show of group) {
+      if (seen.has(show.movie_title)) continue;
+      seen.add(show.movie_title);
+      examples.push(show);
+    }
+  }
+  return new Map(summarizeMovies(examples).map(m => [m.key, m.title]));
+}
+
 function renderGrid() {
   const view = state.main;
-  const sig = JSON.stringify([
-    view.shows.length, view.cinemas.length, view.loading, chosenValues($("cinema")), chosenValues($("hall")), searchText(), $("hide-concerts").checked,
-    $("sort").value, todayMyt(), [...state.starred.keys()], state.here, state.places.size, state.date, selectedChains(), $("region").value,
+  const filters = JSON.stringify([
+    view.shows.length, view.cinemas.length, view.loading, chosenValues($("cinema")), chosenValues($("hall")), $("hide-concerts").checked,
+    todayMyt(), [...state.starred.keys()], state.here, state.places.size, selectedChains(), $("region").value,
   ]);
+  const sig = JSON.stringify([filters, state.date, searchText(), $("sort").value]);
   if (gridDrawn.shows === view.shows && gridDrawn.sig === sig) return;
   gridDrawn = { shows: view.shows, sig };
-  const keys = view.cinemas.length ? view.cinemas.map(c => `${c.chain}|${c.name}`) : [...new Set(view.shows.map(venueKey))];
-  fillCinemaSelect($("cinema"), keys, allCinemasLabel());
-  fillHallSelect($("hall"), view.shows);
-  const atMain = matchesMain();
-  const query = searchText();
-  const hideConcerts = $("hide-concerts").checked;
-  const visible = onPickedDate(view.shows).filter(s => atMain(s) && matchesSearch(s, query) && (!hideConcerts || !isConcert(s)));
-  const movies = browseMovies(visible, { today: todayMyt(), sort: $("sort").value });
-  // Titles come from every show (not just the visible ones), so they only change with the data.
-  if (titlesOf.shows !== view.shows) titlesOf = { shows: view.shows, titles: new Map(summarizeMovies(view.shows).map(m => [m.key, m.title])) };
-  const { titles } = titlesOf;
-  for (const movie of movies) movie.title = titles.get(movie.key) || movie.title;
+  if (gridSearch.shows !== view.shows || gridSearch.filters !== filters) {
+    const keys = view.cinemas.length ? view.cinemas.map(c => `${c.chain}|${c.name}`) : [...new Set(view.shows.map(venueKey))];
+    fillCinemaSelect($("cinema"), keys, allCinemasLabel());
+    fillHallSelect($("hall"), view.shows);
+    gridSearch = { shows: view.shows, filters, days: new Map() };
+  }
+  if (!gridSearch.days.has(state.date)) {
+    const atMain = matchesMain();
+    const hideConcerts = $("hide-concerts").checked;
+    const pool = onPickedDate(view.shows);
+    const visible = pool.filter(s => atMain(s) && (!hideConcerts || !isConcert(s)));
+    if (titlesOf.shows !== view.shows || titlesOf.size !== view.shows.length) {
+      titlesOf = { shows: view.shows, size: view.shows.length, titles: movieTitles(view.shows) };
+    }
+    // Days are disjoint, so even visiting every date retains at most two sets of show references.
+    gridSearch.days.set(state.date, createMovieSearch(visible, todayMyt(), titlesOf.titles));
+  }
+  const { movies, cinemaCount } = gridSearch.days.get(state.date)(searchText(), $("sort").value);
   for (const m of movies) state.lastSummary.set(m.key, m);
-  $("count").textContent = `${plural(movies.length, "movie")} · ${plural(new Set(visible.map(venueKey)).size, "cinema")}`;
+  $("count").textContent = `${plural(movies.length, "movie")} · ${plural(cinemaCount, "cinema")}`;
   const empty = !selectedChains().length
     ? "Pick GSC, TGV or both in the Cinema menu to see what's showing."
     : view.loading ? "Loading movies and advance sales…" : state.date ? `No movies match these filters on ${shortDate(state.date)}.` : "No movies match these filters.";
-  $("grid").replaceChildren(...(movies.length ? movies.map(m => movieCard(m)) : [emptyNote(empty, "movies")]));
+  const grid = $("grid");
+  if (!movies.length) return grid.replaceChildren(emptyNote(empty, "movies"));
+  const wanted = new Set(movies.map(movieCard));
+  for (const child of [...grid.children]) if (!wanted.has(child)) child.remove();
+  let next = grid.firstElementChild;
+  for (const card of wanted) {
+    if (card === next) next = next.nextElementSibling;
+    else grid.insertBefore(card, next);
+  }
 }
 
 /** An empty-list note, with a way out when filters are what emptied it. */
@@ -1045,24 +1099,54 @@ function renderCinemas() {
   const view = state.main;
   const today = todayMyt();
   renderPickStrip($("c-dates"), "c-date", upcomingDates(view.shows));
-  const sig = JSON.stringify([view.shows.length, view.cinemas.length, view.loading, state.date, cinemaQuery(), $("c-sort").value, today,
-    [...state.starred.keys()], state.here, state.places.size, selectedChains(), $("region").value]);
-  if (cinemasDrawn.shows === view.shows && cinemasDrawn.sig === sig) return;
-  cinemasDrawn = { shows: view.shows, sig };
-  const seen = new Map(); // venue key -> {movies, shows}
-  for (const s of onPickedDate(view.shows)) {
-    const k = venueKey(s);
-    const row = seen.get(k) || seen.set(k, { movies: new Set(), shows: 0 }).get(k);
-    row.movies.add(movieGroupKey(s));
-    row.shows++;
-  }
-  const listed = view.cinemas.length
-    ? view.cinemas.map((c) => ({ key: `${c.chain}|${c.name}`, chain: c.chain, name: c.name, region: c.region }))
-    : [...new Map(view.shows.map((s) => [venueKey(s), { key: venueKey(s), chain: s.chain, name: s.cinema_name, region: s.region }])).values()];
   const query = looseText(cinemaQuery());
-  const rows = [...new Map(listed.map((c) => [c.key, c])).values()]
-    .filter((c) => !query || looseText(`${c.chain} ${c.name} ${c.region}`).includes(query))
-    .map((c) => ({ ...c, movies: seen.get(c.key)?.movies.size || 0, shows: seen.get(c.key)?.shows || 0 }));
+  const filters = JSON.stringify([view.shows.length, view.cinemas.length, view.loading, state.date, $("c-sort").value, today,
+    [...state.starred.keys()], state.here, state.places.size, selectedChains(), $("region").value]);
+  const sig = JSON.stringify([filters, query]);
+  if (cinemasDrawn.shows === view.shows && cinemasDrawn.sig === sig) return;
+  if (cinemasDrawn.shows !== view.shows || cinemasDrawn.filters !== filters) {
+    cinemasDrawn = { shows: view.shows, filters, rows: cinemaRows(view) };
+  }
+  cinemasDrawn.sig = sig;
+  const rows = cinemasDrawn.rows.filter(c => c.search.includes(query));
+  const open = rows.filter((c) => c.shows).length;
+  $("c-count").textContent = rows.length ? `${plural(rows.length, "cinema")} · ${open} showing${state.date ? ` ${shortDate(state.date)}` : ""}` : "";
+  if (!rows.length) {
+    const text = !selectedChains().length ? "Pick GSC, TGV or both to see their cinemas." : view.loading ? "Loading cinemas…" : "No cinemas match these filters.";
+    $("c-list").replaceChildren(emptyNote(text, "cinemas"));
+    return;
+  }
+  $("c-list").replaceChildren(el("div", { class: "crows" }, rows.map(c => c.node ??= cinemaRow(c))));
+}
+
+function cinemaRows(view) {
+  const today = todayMyt();
+  const listed = view.cinemas.length ? view.cinemas : view.shows.map(s => ({
+    chain: s.chain, name: s.cinema_name, region: s.region,
+  }));
+  const venues = new Map();
+  const rows = [];
+  for (const { chain, name, region } of listed) {
+    if (!venues.has(chain)) venues.set(chain, new Map());
+    const chainRows = venues.get(chain);
+    if (chainRows.has(name)) continue;
+    const row = { key: `${chain}|${name}`, chain, name, region, search: looseText(`${chain} ${name} ${region}`), movies: 0, shows: 0 };
+    chainRows.set(name, row);
+    rows.push(row);
+  }
+  // Each group contributes at most one movie per venue, even on "All dates".
+  for (const group of indexOf(onPickedDate(view.shows)).byMovie.values()) {
+    for (const show of group) {
+      if (show.business_date < today) continue;
+      const row = venues.get(show.chain)?.get(show.cinema_name);
+      if (!row) continue;
+      row.shows++;
+      if (row.lastGroup !== group) {
+        row.movies++;
+        row.lastGroup = group;
+      }
+    }
+  }
   const sort = $("c-sort").value;
   const far = (k) => kmTo(k) ?? Infinity;
   rows.sort((a, b) =>
@@ -1071,14 +1155,7 @@ function renderCinemas() {
     Number(b.shows > 0) - Number(a.shows > 0) ||
     (sort === "near" ? far(a.key) - far(b.key) : sort === "movies" ? b.movies - a.movies || b.shows - a.shows : 0) ||
     a.name.localeCompare(b.name));
-  const open = rows.filter((c) => c.shows).length;
-  $("c-count").textContent = rows.length ? `${plural(rows.length, "cinema")} · ${open} showing${state.date ? ` ${shortDate(state.date)}` : ""}` : "";
-  if (!rows.length) {
-    const text = !selectedChains().length ? "Pick GSC, TGV or both to see their cinemas." : view.loading ? "Loading cinemas…" : "No cinemas match these filters.";
-    $("c-list").replaceChildren(emptyNote(text, "cinemas"));
-    return;
-  }
-  $("c-list").replaceChildren(el("div", { class: "crows" }, rows.map(cinemaRow)));
+  return rows;
 }
 
 function cinemaRow(c) {
@@ -1098,10 +1175,16 @@ let cinemaDrawn = "";
 const CINEMA_POSTER_SIZES = "96px";
 
 /** Every show of the cinema page's cinema: the snapshot has all regions and chains; live, the main page's. */
+let lastCinema = {};
 function cinemaShows(key) {
   const pool = state.snap?.showtimes || state.main.shows;
   const today = todayMyt();
-  return (indexOf(pool).byVenue.get(key) || []).filter((s) => s.business_date >= today);
+  if (lastCinema.pool !== pool || lastCinema.size !== pool.length || lastCinema.key !== key || lastCinema.today !== today) {
+    const [chain, name] = splitKey(key);
+    const shows = pool.filter(s => s.chain === chain && s.cinema_name === name && s.business_date >= today);
+    lastCinema = { pool, size: pool.length, key, today, shows };
+  }
+  return lastCinema.shows;
 }
 
 function renderCinema() {
@@ -1304,11 +1387,16 @@ let trackedMovieKey = null;
 // Large enough that the browser takes the highest-resolution poster for the movie view.
 const HERO_SIZES = "500px";
 
+let sheetDetails = {};
 function renderSheet() {
   const key = state.movieKey;
   const view = state.sheet;
-  const all = view.shows.filter((s) => movieGroupKey(s) === key);
-  const summary = summarizeMovies(all)[0] || state.lastSummary.get(key);
+  if (sheetDetails.shows !== view.shows || sheetDetails.size !== view.shows.length || sheetDetails.key !== key) {
+    const all = view.shows.filter(s => movieGroupKey(s) === key);
+    sheetDetails = { shows: view.shows, size: view.shows.length, key, all, summary: summarizeMovies(all)[0] };
+  }
+  const { all } = sheetDetails;
+  const summary = sheetDetails.summary || state.lastSummary.get(key);
   if (summary && trackedMovieKey !== key) {
     track("movie_open", { movie: key });
     trackedMovieKey = key;
@@ -1405,7 +1493,30 @@ function renderSheet() {
   }
 
   if (group === "time") {
-    $("m-schedule").replaceChildren(...(startedNote ? [startedNote] : []), el("div", { class: "trows" }, shows.map((s) => timeRow(s, now))));
+    const rows = el("div", { class: "trows" });
+    // Fill the viewport first, preserving the current scroll position when filters change.
+    const panel = $("sheet").querySelector(".sheet-panel");
+    let offset = 0;
+    function appendSections(limit) {
+      const sections = [];
+      while (offset < shows.length && offset < limit) {
+        const batch = shows.slice(offset, offset + 32);
+        const section = el("div", { class: "time-section" }, batch.map(s => timeRow(s, now)));
+        section.style.setProperty("--row-count", batch.length);
+        sections.push(section);
+        offset += batch.length;
+      }
+      rows.append(...sections);
+    }
+    appendSections(Math.ceil((panel.scrollTop + window.innerHeight) / 32) + 16);
+    $("m-schedule").replaceChildren(...(startedNote ? [startedNote] : []), rows);
+    // Let input events run between batches. A filter change replaces the list.
+    function fillRemaining() {
+      if (!rows.isConnected || $("sheet").hidden) return;
+      appendSections(offset + 224);
+      if (offset < shows.length) setTimeout(fillRemaining, 0);
+    }
+    if (offset < shows.length) setTimeout(fillRemaining, 0);
     return;
   }
 
@@ -1528,7 +1639,7 @@ function route() {
     returnFocus?.focus?.({ preventScroll: true });
     returnFocus = null;
   }
-  render();
+  if (!opening) render(); // load() already renders the opening sheet.
   if (moved) window.scrollTo(0, pageScroll.get(pageId()) || 0);
 }
 
@@ -1939,13 +2050,8 @@ function init() {
 
   load(state.main);
   route();
-  snapshotOnce().then((snap) => {
-    state.snap = snap;
-    if (snap) {
-      rememberCinemaPlaces(snap.cinemas);
-      render();
-    }
-  });
+  // An active load renders the grid on completion, including the snapshot data.
+  if (!state.main.loading) snapshotOnce().then((snap) => { if (snap) render(); });
 }
 
 init();
