@@ -119,25 +119,36 @@ export function decodeSnapshot(snap) {
     if (c.chain === "TGV") c.name = tgvCinemaName(c.cinema_id, c.name, c.state);
     return c;
   });
-  const movies = snap.movies.map((row) => Object.fromEntries(MOVIE_FIELDS.map((f, i) => [f, row[i]])));
+  // Normalize titles and genres once per movie, then reuse the defaults for every screening.
+  const movies = snap.movies.map((row) =>
+    makeShowtime(Object.fromEntries(MOVIE_FIELDS.map((f, i) => [f, row[i]]))),
+  );
+  const starts = snap.days.map(() => new Map());
   const showtimes = snap.shows.map(([day, cinemaIndex, movieIndex, minute, experience, hall, soldOut]) => {
     const businessDate = snap.days[day];
     const cinema = cinemas[cinemaIndex];
     const movie = movies[movieIndex];
-    return makeShowtime({
+    let start = starts[day].get(minute);
+    if (start === undefined) {
+      const date = minute >= 0 && minute < 1440 ? businessDate : addDays(businessDate, Math.floor(minute / 1440));
+      start = `${date}T${hm(minute % 1440)}`;
+      starts[day].set(minute, start);
+    }
+    return {
       ...movie,
+      genres: movie.genres.slice(),
       chain: cinema.chain,
       cinema_id: cinema.cinema_id,
       cinema_name: cinema.name,
       region: cinema.region,
-      start: `${addDays(businessDate, Math.floor(minute / 1440))}T${hm(minute % 1440)}`,
+      start,
       business_date: businessDate,
       experience: snap.labels[experience],
       hall: snap.labels[hall],
       sold_out: soldOut === 1,
       latitude: cinema.latitude,
       longitude: cinema.longitude,
-    });
+    };
   });
   return { days: snap.days, errors: snap.errors || {}, cinemas, showtimes, generatedAt: snap.generated_at };
 }
@@ -173,7 +184,7 @@ export function snapshotRegressions(previous, next, minShare = SNAPSHOT_MIN_CINE
 export async function loadSnapshot({ url = SNAPSHOT_URL, fetch: fetchImpl = globalThis.fetch, now = Date.now(), maxAge = SNAPSHOT_STALE_LIMIT_MS } = {}) {
   try {
     const res = await fetchImpl(url, { cache: "no-cache" });
-    if (!res.ok) return null;
+    if (!res?.ok) return null;
     const snap = await res.json();
     const age = now - Date.parse(snap.generated_at);
     if (!(age <= maxAge)) return null;

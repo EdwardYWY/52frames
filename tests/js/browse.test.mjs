@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makeShowtime, normalizeGenres } from '../../site/js/models.js';
-import { browseMovies, isConcert, screeningLabel, overnightLabel } from '../../site/js/browse.js';
+import { createMovieSearch, browseMovies, isConcert, screeningLabel, overnightLabel } from '../../site/js/browse.js';
 
 const show = (title, day, time = '20:00', extra = {}) => makeShowtime({ movie_title: title, business_date: day, start: `${day}T${time}`, ...extra });
 test('earliest sort uses booking day, today A–Z then advance dates A–Z', () => {
@@ -25,4 +25,38 @@ test('midnight retains previous booking date and adds +1 in previews', () => {
   assert.equal(overnightLabel(late), '00:05 +1');
   assert.equal(browseMovies([late], { today: '2026-10-14' })[0].nextDate, '2026-12-16');
   assert.equal(overnightLabel(show('Day', '2026-12-16')), '20:00');
+});
+
+test('search keeps chain-specific title matches, language aliases and distinct cinema counts', () => {
+  const today = '2026-10-14';
+  const regular = show('River', today, '21:00', { language: 'CAN', chain: 'GSC', cinema_name: 'North' });
+  const tagged = show('River (IMAX)', '2026-10-15', '00:15', {
+    movie_key: regular.movie_key, language: 'Cantonese', chain: 'TGV', cinema_name: 'North', start: '2026-10-16T00:15',
+  });
+  const search = createMovieSearch([regular, tagged, { ...regular, start: '2026-10-14T23:00' },
+    show('Past', '2026-10-13'), show('Garden', today, '16:00', { language: 'Hindi' })], today);
+  for (const query of ['can', 'Cantonese', 'river']) {
+    const result = search(query);
+    assert.equal(result.cinemaCount, 2);
+    assert.equal(result.movies.length, 1);
+    assert.equal(result.movies[0].showCount, 3);
+  }
+  assert.equal(search('ind').movies.length, 0);
+  assert.equal(search('past').movies.length, 0);
+  const special = search('imax');
+  assert.equal(special.cinemaCount, 1);
+  assert.equal(special.movies[0].nextDate, '2026-10-15');
+  assert.deepEqual(special.movies[0].shows, [tagged]);
+  assert.deepEqual(search('', 'title').movies.map(m => m.title), ['Garden', 'River']);
+  assert.equal(search('').movies[0].showCount, 3);
+});
+
+test('indexed cards keep the earliest metadata, including ties and later subtitle information', () => {
+  const today = '2026-10-14';
+  const one = show('River', today, '22:00', { chain: 'GSC', rating: 'P12', poster_url: 'first' });
+  const two = { ...one, start: '2026-10-14T12:00', rating: 'U', poster_url: 'second' };
+  const shows = [one, two, { ...one, start: two.start }, { ...one, subtitles: ['BM'] }];
+  const [expected] = browseMovies(shows, { today });
+  const [actual] = createMovieSearch(shows, today)('').movies;
+  assert.deepEqual({ ...actual, shows: expected.shows }, expected);
 });
