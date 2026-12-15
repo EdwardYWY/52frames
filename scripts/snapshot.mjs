@@ -27,6 +27,7 @@ const args = Object.fromEntries(
 );
 const out = args.out || "_site/data/showtimes.json";
 const CONCURRENCY = 4; // gentler than the browser's 6; nobody is waiting on this
+const MAX_REQUEST_ERRORS = 10; // more failed requests than this and the refresh isn't published
 
 const USER_AGENT = "Mozilla/5.0 (compatible; 52frames-showtimes/1.0; +https://edwardywy.github.io/52frames/)";
 const politeFetch = (url, init = {}) => fetch(url, { ...init, headers: { ...init.headers, "user-agent": USER_AGENT } });
@@ -114,8 +115,14 @@ async function addGscMovieInfo(days) {
 async function build() {
   const result = await collectCatalogue({ fetch: politeFetch, parseXml, concurrency: CONCURRENCY,
     onProgress: ({ done, total }) => { if (done % 50 === 0) console.log(`Catalogue: ${done}/${total}`); } });
-  // A failed refresh must not publish an incomplete catalogue over the good one.
-  if (result.errors.length) throw new Error(result.errors.join('\n'));
+  // A failed refresh must not publish an incomplete catalogue over the good one. A chain that
+  // couldn't be read at all, or many failed requests, stops the refresh. A handful of failed
+  // requests (out of ~1,200) doesn't: holding the whole refresh back for them lets the published
+  // snapshot expire, and then every visitor's browser fetches every cinema itself (minutes).
+  // The cinema-count guard below still catches a chain answering with a short list.
+  const fatal = result.errors.filter((e) => e.includes("could not load"));
+  if (fatal.length || result.errors.length > MAX_REQUEST_ERRORS) throw new Error(result.errors.join('\n'));
+  if (result.errors.length) console.log(`publishing despite ${result.errors.length} failed request(s):\n  ${result.errors.join("\n  ")}`);
   const dates = [...new Set([todayMyt(), ...result.showtimes.map(s => s.business_date)])].sort();
   const days = dates.map(date => ({ date, cinemas: result.cinemas, errors: [], showtimes: result.showtimes.filter(s => s.business_date === date) }));
   await addGscMovieInfo(days);

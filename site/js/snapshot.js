@@ -180,15 +180,18 @@ export function snapshotRegressions(previous, next, minShare = SNAPSHOT_MIN_CINE
 /**
  * Fetch and unpack the snapshot, or null when it's missing, broken or older than `maxAge`.
  * `stale` is true once it's past its refresh time: still shown, with its age.
+ * With `keepExpired`, one older than `maxAge` comes back too, marked `expired`: the page shows it
+ * at once (with its age) while it fetches live, instead of a blank page for the minutes that takes.
  */
-export async function loadSnapshot({ url = SNAPSHOT_URL, fetch: fetchImpl = globalThis.fetch, now = Date.now(), maxAge = SNAPSHOT_STALE_LIMIT_MS } = {}) {
+export async function loadSnapshot({ url = SNAPSHOT_URL, fetch: fetchImpl = globalThis.fetch, now = Date.now(), maxAge = SNAPSHOT_STALE_LIMIT_MS, keepExpired = false } = {}) {
   try {
     const res = await fetchImpl(url, { cache: "no-cache" });
     if (!res?.ok) return null;
     const snap = await res.json();
     const age = now - Date.parse(snap.generated_at);
-    if (!(age <= maxAge)) return null;
-    return { ...decodeSnapshot(snap), stale: age > SNAPSHOT_MAX_AGE_MS };
+    if (!Number.isFinite(age)) return null;
+    if (age > maxAge) return keepExpired ? { ...decodeSnapshot(snap), stale: true, expired: true } : null;
+    return { ...decodeSnapshot(snap), stale: age > SNAPSHOT_MAX_AGE_MS, expired: false };
   } catch {
     return null; // No snapshot (local dev, first deploy, broken file): fetch live instead.
   }

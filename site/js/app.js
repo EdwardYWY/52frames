@@ -8,7 +8,7 @@ import { GSC_PREMIUM_HALL_GROUPS, TGV_LOCATIONS, TGV_NAMES } from "./places.js?v
 import { createProviders, domParseXml } from "./providers.js?v=32";
 import { enhanceSelect } from "./select.js?v=32";
 import { createMovieSearch, isConcert, screeningLabel, overnightLabel } from "./browse.js?v=34";
-import { loadSnapshot } from "./snapshot.js?v=33";
+import { loadSnapshot } from "./snapshot.js?v=36";
 import { hallLabel, hallTypes, sortHallTypes } from "./halls.js?v=32";
 import { enableSeatPreview } from "./seatmap.js?v=32";
 // Keep early interactions while the optional module loads, without delaying the app.
@@ -58,6 +58,7 @@ const state = {
   page: "movies", // "movies", "cinemas" or "cinema" (under the movie sheet, when one is open)
   cinemaKey: null, // venue key of the cinema page
   snap: null, // the shared snapshot once loaded: every region and chain, for the cinema pages
+  oldSnap: null, // a snapshot past its limit: shown on the main page only while the live fetch runs
   sheet: newView(todayMyt()),
   pendingSheetDate: null, // a search result opens the movie on the day it next shows
   movieKey: null, // open movie, or null for the grid
@@ -790,7 +791,19 @@ async function load(view = state.main) {
 
   try {
     if (view === state.main) {
-      const { collectCatalogue } = await import("./catalog.js?v=34");
+      // A snapshot past its limit is still far better than a blank page: show it at once, with its
+      // age, and replace it when the live fetch (every cinema, a minute or two) finishes.
+      const old = state.oldSnap;
+      if (old) {
+        view.cinemas = old.cinemas.filter((c) => inScope(c.chain, c.region, chains, region));
+        const today = todayMyt();
+        view.shows = old.showtimes.filter((s) => s.business_date >= today && inScope(s.chain, s.region, chains, region));
+        rememberCinemaPlaces(view.cinemas);
+        view.source = old.generatedAt;
+        view.stale = true;
+        render();
+      }
+      const { collectCatalogue } = await import("./catalog.js?v=36");
       if (!current()) return;
       const result = await collectCatalogue({ parseXml: domParseXml, chains, region, signal: controller.signal,
         onProgress: progress => { if (current()) { view.progress = progress; scheduleRender(); } } });
@@ -798,6 +811,8 @@ async function load(view = state.main) {
       view.cinemas = foldCinemas(result.cinemas);
       view.shows = foldShows(result.showtimes);
       view.errors = result.errors;
+      view.source = null;
+      view.stale = false;
       rememberCinemaPlaces(view.cinemas);
       rememberPlaces(view.shows);
       finishLoad(view);
@@ -870,10 +885,17 @@ let snapshotPromise = null;
 const snapshotOnce = () =>
   (snapshotPromise ??= loadSnapshot({
     fetch: window.showtimesRequest ? () => window.showtimesRequest : undefined,
+    keepExpired: true,
   }).then((snap) => {
     if (!snap) return null;
-    state.snap = { ...snap, cinemas: foldCinemas(snap.cinemas), showtimes: foldShows(snap.showtimes) };
-    rememberCinemaPlaces(state.snap.cinemas);
+    const folded = { ...snap, cinemas: foldCinemas(snap.cinemas), showtimes: foldShows(snap.showtimes) };
+    rememberCinemaPlaces(folded.cinemas);
+    // Too old to rely on: only shown on the main page until the live fetch replaces it.
+    if (snap.expired) {
+      state.oldSnap = folded;
+      return null;
+    }
+    state.snap = folded;
     return state.snap;
   }));
 
@@ -890,12 +912,14 @@ function scheduleRender() {
 // ---------------------------------------------------------------- grid
 
 function progressLabel(view) {
-  if (view.source && !view.loading) {
+  const { done, total } = view.progress;
+  if (view.source) {
     const d = new Date(Date.parse(view.source) + 8 * 3600 * 1000);
     const when = `${d.getUTCDate()} ${d.toLocaleDateString("en-GB", { month: "short", timeZone: "UTC" })}, ${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
-    return `${view.cinemas.length} cinemas · updated ${when} MYT`;
+    if (!view.loading) return `${view.cinemas.length} cinemas · updated ${when} MYT`;
+    // An expired snapshot on screen while the live fetch runs.
+    return `Showing times from ${when} MYT · refreshing ${done}/${total || "…"} cinemas`;
   }
-  const { done, total } = view.progress;
   if (!total) return view.loading ? "Finding cinemas…" : "";
   return view.loading ? `Loaded ${done}/${total} cinemas` : `Loaded ${done}/${total} cinemas · done`;
 }

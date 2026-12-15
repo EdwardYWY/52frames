@@ -60,6 +60,12 @@ test("loadSnapshot: an old file is kept and marked stale; a very old or missing 
   assert.equal(old.showtimes.length, 14);
   assert.equal(old.stale, true);
   assert.equal(await loadSnapshot({ fetch: serve(snap), now: Date.parse("2026-10-16T10:00:00Z") }), null);
+  const expired = await loadSnapshot({ fetch: serve(snap), now: Date.parse("2026-10-16T10:00:00Z"), keepExpired: true });
+  assert.equal(expired.showtimes.length, 14, "an expired snapshot is still shown while the page fetches live");
+  assert.equal(expired.expired, true);
+  assert.equal(expired.stale, true);
+  assert.equal(fresh.expired, false);
+  assert.equal(await loadSnapshot({ fetch: serve({ ...snap, generated_at: "nonsense" }), keepExpired: true }), null);
   assert.equal(await loadSnapshot({ fetch: serve({ ...snap, generated_at: "nonsense" }) }), null);
   assert.equal(await loadSnapshot({ fetch: serve(null, false) }), null);
   assert.equal(await loadSnapshot({ fetch: async () => { throw new Error("offline"); } }), null);
