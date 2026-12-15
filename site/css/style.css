@@ -353,6 +353,10 @@ select:focus { outline: none; border-bottom-color: var(--focus); background: var
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: var(--sp-5) var(--sp-4); }
 
 .card { position: relative; display: block; color: var(--ink); text-decoration: none; min-width: 0; }
+/* Cards off screen skip layout and paint until scrolled near: most of the grid on a first load.
+   --card-h (set by app.js from a drawn card) stands in for their height; the clip margin keeps
+   the focus outline of a poster near the edge whole. */
+.grid > .card { content-visibility: auto; contain-intrinsic-size: auto 176px auto var(--card-h, 380px); overflow-clip-margin: 8px; }
 .poster {
   /* Posters are plain rectangles: no border, never rounded. */
   position: relative; aspect-ratio: 2 / 3; overflow: hidden; background: var(--band);

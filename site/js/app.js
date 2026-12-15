@@ -1059,6 +1059,21 @@ function renderGrid() {
     if (card === next) next = next.nextElementSibling;
     else grid.insertBefore(card, next);
   }
+  sizeHiddenCards(grid);
+}
+
+// Cards off screen aren't laid out (content-visibility in style.css) until scrolled near; until
+// then they take this height. Measured from a drawn card once the frame is laid out anyway, so
+// the page is about as tall as it will be and the scrollbar doesn't jump.
+let cardSizeQueued = false;
+function sizeHiddenCards(grid) {
+  if (cardSizeQueued) return;
+  cardSizeQueued = true;
+  requestAnimationFrame(() => setTimeout(() => {
+    cardSizeQueued = false;
+    const height = grid.querySelector(".card")?.offsetHeight;
+    if (height) grid.style.setProperty("--card-h", `${height}px`);
+  }));
 }
 
 /** An empty-list note, with a way out when filters are what emptied it. */
