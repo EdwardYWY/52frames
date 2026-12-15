@@ -38,3 +38,28 @@ test('TGV discovers advance dates and fetches each cinema-day once across movies
   assert.equal(sessions.length, 1);
   assert.equal(sessions[0].body.businessdate, '2099-12-16');
 });
+test('TGV list with nothing published (inv.itemkey) is empty, not an error', async () => {
+  const fetch = async (url) => {
+    let data;
+    if (url.includes('getstatecinema')) data = fixture('tgv_states.json');
+    else if (url.endsWith('getmoviepagemovielist')) data = { results: { movielistinfo: [{ key: 'nowselling' }, { key: 'movielist-film-festival' }] } };
+    else if (url.endsWith('/nowselling')) data = { results: { movies: [{ recid: 'a', name: 'A' }] } };
+    else if (url.endsWith('/movielist-film-festival')) data = { success: false, error: { code: 'inv.itemkey', message: 'Items not found!!' } };
+    else if (url.endsWith('getsessionbusinessdates')) data = { results: { businessdates: [] } };
+    else data = { success: true, results: {} };
+    return { ok: true, json: async () => data };
+  };
+  const result = await collectCatalogue({ fetch, parseXml, chains: ['TGV'] });
+  assert.deepEqual(result.errors, []);
+});
+test('TGV list failing for another reason is still an error', async () => {
+  const fetch = async (url) => {
+    let data;
+    if (url.includes('getstatecinema')) data = fixture('tgv_states.json');
+    else if (url.endsWith('getmoviepagemovielist')) data = { results: { movielistinfo: [{ key: 'nowselling' }] } };
+    else data = { success: false, error: { code: 'server.error' } };
+    return { ok: true, json: async () => data };
+  };
+  const result = await collectCatalogue({ fetch, parseXml, chains: ['TGV'] });
+  assert.deepEqual(result.errors, ['TGV catalogue nowselling: Chain returned an unsuccessful response']);
+});

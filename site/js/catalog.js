@@ -66,8 +66,12 @@ export async function collectCatalogue({ fetch: fetchImpl = globalThis.fetch, pa
       const tabs = await json(`${base}/movies/v1/movielist/getmoviepagemovielist`);
       const movies = new Map();
       await run(tabs.movielistinfo.map(t => ({ key: t.key, label: `TGV catalogue ${t.key}` })), async ({ key }) => {
-        const list = await json(`${base}/movies/v1/movielist/${key}`);
-        for (const m of list.movies || []) movies.set(m.recid, m);
+        const data = await (await get(`${base}/movies/v1/movielist/${key}`)).json();
+        // A tab with nothing published yet (TGV's film festival tab, since Dec 2026) answers
+        // "Items not found" (inv.itemkey). That is an empty list, not a failure.
+        if (data.success === false && data.error?.code === 'inv.itemkey') return;
+        if (data.success === false) throw new Error('Chain returned an unsuccessful response');
+        for (const m of data.results?.movies || []) movies.set(m.recid, m);
       });
       const venueDays = new Map();
       await run([...movies.values()].map(m => ({ movie: m, label: `TGV dates ${m.name}` })), async ({ movie }) => {
