@@ -2,10 +2,13 @@
 // Build the shared snapshot: GSC and TGV movies across all published booking dates,
 // in one compact file. Run by .github/workflows/pages.yml every 6 hours.
 //
-//   node scripts/snapshot.mjs --out _site/data/showtimes.json
+//   node scripts/snapshot.mjs --out _site/data/showtimes.v4.json --legacy-out _site/data/showtimes.json
 //   node scripts/snapshot.mjs --out ... --reuse https://edwardywy.github.io/52frames/data/showtimes.json
 //   node scripts/snapshot.mjs --out ... --reuse <url> --reuse-hours 5 --guard <url>
 //
+// --out gets the compact version 4 the page reads; --legacy-out the same shows as version 3, for
+// pages loaded before version 4 (their JavaScript is cached for minutes after a deploy).
+// --reuse and --guard read either version.
 // --reuse copies the published snapshot instead of fetching (used when a push redeploys the site,
 // so code changes don't add load on the chains); it fetches only if that copy is missing or older
 // than --reuse-hours (13 by default).
@@ -18,24 +21,31 @@ import { dirname } from "node:path";
 import { mapLimit } from "../site/js/aggregator.js";
 import { todayMyt } from "../site/js/models.js";
 import { GSC, findGscSlug, gscMovieSlugs, parseGscSubtitles } from "../site/js/providers.js";
-import { SNAPSHOT_MAX_AGE_MS, decodeSnapshot, encodeSnapshot, snapshotRegressions } from "../site/js/snapshot.js";
+import { SNAPSHOT_MAX_AGE_MS, compactSnapshot, decodeSnapshot, encodeSnapshot, legacySnapshot, snapshotRegressions } from "../site/js/snapshot.js";
 import { parseXml } from "./xml.mjs";
 import { collectCatalogue } from "../site/js/catalog.js";
 
 const args = Object.fromEntries(
   process.argv.slice(2).reduce((pairs, arg, i, all) => (arg.startsWith("--") ? [...pairs, [arg.slice(2), all[i + 1]]] : pairs), []),
 );
-const out = args.out || "_site/data/showtimes.json";
+const out = args.out || "_site/data/showtimes.v4.json";
+const legacyOut = args["legacy-out"];
 const CONCURRENCY = 4; // gentler than the browser's 6; nobody is waiting on this
 const MAX_REQUEST_ERRORS = 10; // more failed requests than this and the refresh isn't published
 
 const USER_AGENT = "Mozilla/5.0 (compatible; 52frames-showtimes/1.0; +https://edwardywy.github.io/52frames/)";
 const politeFetch = (url, init = {}) => fetch(url, { ...init, headers: { ...init.headers, "user-agent": USER_AGENT } });
 
-function write(json) {
-  mkdirSync(dirname(out), { recursive: true });
-  writeFileSync(out, json);
-  console.log(`wrote ${out} (${(json.length / 1024).toFixed(0)} KB)`);
+function writeFile(path, json) {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, json);
+  console.log(`wrote ${path} (${(json.length / 1024).toFixed(0)} KB)`);
+}
+
+/** Write a packed snapshot (either version): version 4 to --out, version 3 to --legacy-out. */
+function write(snap) {
+  writeFile(out, JSON.stringify(compactSnapshot(snap)));
+  if (legacyOut) writeFile(legacyOut, JSON.stringify(legacySnapshot(snap)));
 }
 
 const reuseMaxAge = args["reuse-hours"] ? Number(args["reuse-hours"]) * 3600 * 1000 : SNAPSHOT_MAX_AGE_MS;
@@ -58,12 +68,11 @@ async function reuse(url) {
   try {
     const res = await fetch(url, { headers: { "cache-control": "no-cache" } });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const text = await res.text();
-    const snap = JSON.parse(text);
+    const snap = await res.json();
     decodeSnapshot(snap); // must be readable by this version of the site
     const age = Date.now() - Date.parse(snap.generated_at);
     if (age > reuseMaxAge) throw new Error(`too old (${Math.round(age / 3600000)} h)`);
-    write(text);
+    write(snap);
     console.log(`reused published snapshot from ${snap.generated_at}`);
     return true;
   } catch (err) {
@@ -134,7 +143,7 @@ async function build() {
   const before = args.guard && args.force !== "1" && args.force !== "true" ? await published(args.guard) : null;
   const lost = before ? snapshotRegressions(before, snapshot) : [];
   if (lost.length) throw new Error(`not publishing, the new snapshot lost cinemas (run the workflow with "force" to publish anyway):\n${lost.join("\n")}`);
-  write(JSON.stringify(snapshot));
+  write(snapshot);
 }
 
 if (!(args.reuse && (await reuse(args.reuse)))) await build();

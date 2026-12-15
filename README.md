@@ -146,7 +146,7 @@ How it works:
    discovers movies and available booking dates from both chains, including advance sales.
    GSC sessions are fetched per movie/date; TGV movie dates identify cinema/date pairs, fetched
    once each. Four requests run at a time. Genres and tags are retained in snapshot version 3.
-   One compact `data/showtimes.json` serves all visitors; date and region changes need no requests.
+   One compact `data/showtimes.v4.json` (about 50 KB gzipped) serves all visitors; date and region changes need no requests.
    Pushes reuse a compatible, fresh snapshot. A schema change fetches a new one automatically.
    Failed catalogue refreshes do not replace a good snapshot with incomplete data. Neither does a
    refresh in which a chain has under 60% of the cinemas (with shows) it had before: GSC's cinema
@@ -175,7 +175,7 @@ site/
   js/places.js      TGV cinema coordinates
   js/snapshot.js    the shared snapshot: pack / unpack / load
 scripts/
-  snapshot.mjs      builds data/showtimes.json (run by the Pages workflow)
+  snapshot.mjs      builds data/showtimes.v4.json, and v3 data/showtimes.json for old pages (Pages workflow)
   xml.mjs           tiny XML reader for Node (the snapshot script and tests)
   bench-movie-view.mjs  times opening a movie, switching dates and closing it in Chromium
   js/providers.js   GSC + TGV fetch and parse (port of gsc.py / tgv.py); no DOM access
@@ -292,7 +292,7 @@ To time the movie view in a real browser (needs Playwright, which is not a proje
 download a snapshot and run:
 
 ```bash
-curl -o /tmp/showtimes.json https://edwardywy.github.io/52frames/data/showtimes.json
+curl -o /tmp/showtimes.json https://edwardywy.github.io/52frames/data/showtimes.v4.json
 node scripts/bench-movie-view.mjs --snapshot /tmp/showtimes.json --cpu 4   # 4x slower CPU, like a phone
 ```
 

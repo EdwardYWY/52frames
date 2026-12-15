@@ -9,7 +9,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2316171a'/%3E%3Cpath d='M6 6h14l6 6v14H6z' fill='%23ffd200'/%3E%3C/svg%3E">
 <script>
   // Start the shared request while the browser loads the module graph.
-  window.showtimesRequest = fetch("data/showtimes.json", { cache: "no-cache" }).catch(() => null);
+  window.showtimesRequest = fetch("data/showtimes.v4.json", { cache: "no-cache" }).catch(() => null);
   // Theme before the first paint: dark unless this browser chose light with the top-bar button.
   (function () {
     var saved = null;
@@ -20,14 +20,14 @@
 <link rel="stylesheet" href="css/style.css?v=35">
 <link rel="modulepreload" href="js/models.js?v=32">
 <link rel="modulepreload" href="js/aggregator.js?v=34">
-<link rel="modulepreload" href="js/snapshot.js?v=36">
+<link rel="modulepreload" href="js/snapshot.js?v=37">
 <link rel="modulepreload" href="js/places.js?v=32">
 <link rel="modulepreload" href="js/providers.js?v=32">
 <link rel="modulepreload" href="js/select.js?v=32">
 <link rel="modulepreload" href="js/browse.js?v=34">
 <link rel="modulepreload" href="js/halls.js?v=32">
 <link rel="modulepreload" href="js/seatmap.js?v=32">
-<script type="module" src="js/app.js?v=36"></script>
+<script type="module" src="js/app.js?v=37"></script>
 </head>
 <body>
 <a class="skip-link" href="#grid" id="skip-main">Skip to movies</a>

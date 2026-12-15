@@ -58,15 +58,15 @@ jobs:
       - name: Showtimes snapshot (fetch when the published one is old; reuse it on a code push)
         run: |
           if [ "${{ github.event_name }}" = "push" ]; then
-            node scripts/snapshot.mjs --out _site/data/showtimes.json \
+            node scripts/snapshot.mjs --out _site/data/showtimes.v4.json --legacy-out _site/data/showtimes.json \
               --reuse https://edwardywy.github.io/52frames/data/showtimes.json \
               --guard https://edwardywy.github.io/52frames/data/showtimes.json
           elif [ "${{ github.event_name }}" = "schedule" ]; then
-            node scripts/snapshot.mjs --out _site/data/showtimes.json \
+            node scripts/snapshot.mjs --out _site/data/showtimes.v4.json --legacy-out _site/data/showtimes.json \
               --reuse https://edwardywy.github.io/52frames/data/showtimes.json --reuse-hours 5 \
               --guard https://edwardywy.github.io/52frames/data/showtimes.json
           else
-            node scripts/snapshot.mjs --out _site/data/showtimes.json \
+            node scripts/snapshot.mjs --out _site/data/showtimes.v4.json --legacy-out _site/data/showtimes.json \
               --guard https://edwardywy.github.io/52frames/data/showtimes.json \
               --force "${{ inputs.force }}"
           fi

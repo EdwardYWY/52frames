@@ -59,7 +59,7 @@ try {
         }
       }
       if (url.origin === origin) {
-        if (url.pathname.endsWith("/data/showtimes.json")) return send(JSON.stringify(snapshot));
+        if (/\/data\/showtimes(\.v4)?\.json$/.test(url.pathname)) return send(JSON.stringify(snapshot));
         const path = url.pathname.replace(/^\/52frames\//, "") || "index.html";
         try { return route.fulfill({status:200,contentType:mime[extname(path)] || "application/octet-stream",body:readFileSync(resolve(site,path))}); }
         catch { return route.fulfill({status:404,body:""}); }

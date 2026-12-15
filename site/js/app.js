@@ -8,7 +8,7 @@ import { GSC_PREMIUM_HALL_GROUPS, TGV_LOCATIONS, TGV_NAMES } from "./places.js?v
 import { createProviders, domParseXml } from "./providers.js?v=32";
 import { enhanceSelect } from "./select.js?v=32";
 import { createMovieSearch, isConcert, screeningLabel, overnightLabel } from "./browse.js?v=34";
-import { loadSnapshot } from "./snapshot.js?v=36";
+import { loadSnapshot } from "./snapshot.js?v=37";
 import { hallLabel, hallTypes, sortHallTypes } from "./halls.js?v=32";
 import { enableSeatPreview } from "./seatmap.js?v=32";
 // Keep early interactions while the optional module loads, without delaying the app.

@@ -39,7 +39,7 @@ try {
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".json": "application/json" };
 const server = createServer((req, res) => {
   const path = decodeURIComponent(new URL(req.url, "http://x").pathname);
-  if (path.endsWith("/data/showtimes.json")) {
+  if (/\/data\/showtimes(\.v4)?\.json$/.test(path)) {
     res.writeHead(200, { "content-type": "application/json" });
     return res.end(snapshotBody);
   }
