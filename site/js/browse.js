@@ -1,7 +1,14 @@
-import { movieGroupKey, normalizeLanguage, normalizeTitle } from './models.js?v=32';
-import { summarizeMovies } from './aggregator.js?v=34';
+import { movieGroupKey, normalizeLanguage, normalizeTitle } from './models.js?v=38';
+import { summarizeMovies } from './aggregator.js?v=38';
 
-export const isConcert = show => [...(show.genres || []), ...(show.tags || [])].some(label => /\bconcerts?\b/i.test(label));
+// Asked once per show (~40k) on every grid build, over a few dozen distinct labels: remember each.
+const concertLabels = new Map();
+const concertLabel = label => {
+  let yes = concertLabels.get(label);
+  if (yes === undefined) concertLabels.set(label, (yes = /\bconcerts?\b/i.test(label)));
+  return yes;
+};
+export const isConcert = show => (show.genres || []).some(concertLabel) || (show.tags || []).some(concertLabel);
 export const overnightLabel = show => `${show.start.slice(11, 16)}${show.start.slice(0, 10) > show.business_date ? ' +1' : ''}`;
 const screeningDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 export function screeningLabel(date, today) {
@@ -32,6 +39,16 @@ function sameDetails(a, b) {
     a.poster_url === b.poster_url && a.poster_small_url === b.poster_small_url && a.subtitles === b.subtitles;
 }
 
+// "chain|cinema" per show, without building the string ~40k times.
+const venueNames = new Map();
+function venueOf(show) {
+  let byName = venueNames.get(show.chain);
+  if (!byName) venueNames.set(show.chain, (byName = new Map()));
+  let venue = byName.get(show.cinema_name);
+  if (venue === undefined) byName.set(show.cinema_name, (venue = `${show.chain}|${show.cinema_name}`));
+  return venue;
+}
+
 export function createMovieSearch(shows, today, titles) {
   const groups = new Map();
   for (const show of shows) {
@@ -39,18 +56,26 @@ export function createMovieSearch(shows, today, titles) {
     const key = movieGroupKey(show);
     let group = groups.get(key);
     if (!group) {
-      group = { shows: [], examples: [], venues: new Set(), variants: new Map(), nextDate: show.business_date };
+      group = { shows: [], examples: [], last: 0, venues: new Set(), variants: new Map(), nextDate: show.business_date };
       groups.set(key, group);
     }
     group.shows.push(show);
-    group.venues.add(`${show.chain}|${show.cinema_name}`);
+    group.venues.add(venueOf(show));
     if (show.business_date < group.nextDate) group.nextDate = show.business_date;
     const { examples, variants } = group;
     if (!variants.has(show.movie_title)) variants.set(show.movie_title, show.movie_title.toLowerCase());
-    // Bound comparisons for live results with individually allocated subtitle arrays.
-    const index = examples.length < 8 ? examples.findIndex(s => sameDetails(s, show)) : -1;
-    if (index === -1) examples.push(show);
-    else if (show.start < examples[index].start) examples[index] = show;
+    // Bound comparisons for live results with individually allocated subtitle arrays. Shows of one
+    // movie mostly match the example the previous one matched: try that first.
+    let index = -1;
+    if (examples.length < 8) {
+      index = sameDetails(examples[group.last] || {}, show) ? group.last : examples.findIndex(s => sameDetails(s, show));
+    }
+    if (index === -1) {
+      group.last = examples.push(show) - 1;
+    } else {
+      group.last = index;
+      if (show.start < examples[index].start) examples[index] = show;
+    }
   }
   // Preserve input order for ties between chains screening at the same time.
   const selected = new Set([...groups.values()].flatMap(group => group.examples));

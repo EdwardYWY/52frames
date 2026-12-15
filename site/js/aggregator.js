@@ -2,7 +2,7 @@
 // Ports cinema_showtimes/aggregator.py, plus a sessionStorage cache for the browser.
 
 export const CONCURRENCY = 6;
-import { movieGroupKey, normalizeLanguage, untaggedTitle } from './models.js?v=32';
+import { movieGroupKey, normalizeLanguage, untaggedTitle } from './models.js?v=38';
 export const CACHE_TTL_MS = 10 * 60 * 1000;
 // Bump when the cached shape of a showtime changes.
 const CACHE_PREFIX = "showtimes:v3:";
@@ -338,13 +338,29 @@ export async function collectShowtimes(
  * screening shows on its own card and not again on the regular one.
  */
 export function uniqueShows(shows) {
-  const titles = new Map(); // movie_title -> untagged title; a few hundred titles across ~20k shows
-  const untagged = (title) => titles.get(title) ?? titles.set(title, untaggedTitle(title)).get(title);
-  const keys = shows.map((s) => [s.chain, s.cinema_id, s.cinema_name, s.start, s.hall, s.experience, untagged(s.movie_title), normalizeLanguage(s.language)].join("|"));
+  // A few hundred titles, languages and cinemas across ~40k shows: name each pair once.
+  const movies = new Map(); // movie_title -> language -> "untagged title|language"
+  const venues = new Map(); // chain|cinema_id|cinema_name, the same way
+  const pair = (map, a, b, make) => {
+    let inner = map.get(a);
+    if (!inner) map.set(a, (inner = new Map()));
+    let value = inner.get(b);
+    if (value === undefined) inner.set(b, (value = make()));
+    return value;
+  };
+  const keys = new Array(shows.length);
   const best = new Map();
-  shows.forEach((s, i) => {
-    const kept = best.get(keys[i]);
-    if (!kept || s.movie_key.length > kept.movie_key.length) best.set(keys[i], s);
-  });
+  for (let i = 0; i < shows.length; i++) {
+    const s = shows[i];
+    const movie = pair(movies, s.movie_title, s.language, () => `${untaggedTitle(s.movie_title)}|${normalizeLanguage(s.language)}`);
+    const venue = pair(venues, s.chain, s.cinema_id, () => new Map());
+    let place = venue.get(s.cinema_name);
+    if (place === undefined) venue.set(s.cinema_name, (place = `${s.chain}|${s.cinema_id}|${s.cinema_name}`));
+    const key = (keys[i] = `${place}|${s.start}|${s.hall}|${s.experience}|${movie}`);
+    const kept = best.get(key);
+    if (!kept || s.movie_key.length > kept.movie_key.length) best.set(key, s);
+  }
+  // Nothing repeated (the usual case): keep the same list, so callers' indexes of it stay valid.
+  if (best.size === shows.length) return shows;
   return shows.filter((s, i) => best.get(keys[i]) === s);
 }

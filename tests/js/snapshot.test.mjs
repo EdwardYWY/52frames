@@ -5,7 +5,7 @@ import { test } from "node:test";
 
 import { makeShowtime } from "../../site/js/models.js";
 import { parseGscCinemas, parseGscShowtimes, parseTgvCinemas, parseTgvShowtimes } from "../../site/js/providers.js";
-import { decodeSnapshot, encodeSnapshot, loadSnapshot, snapshotRegressions } from "../../site/js/snapshot.js";
+import { compactSnapshot, decodeSnapshot, encodeSnapshot, legacySnapshot, loadSnapshot, snapshotRegressions, snapshotRows } from "../../site/js/snapshot.js";
 import { parseXml } from "../../scripts/xml.mjs";
 
 const fixture = (name) => readFileSync(new URL(`../fixtures/${name}`, import.meta.url), "utf8");
@@ -88,7 +88,7 @@ test("snapshotRegressions: a chain that lost most of its cinemas blocks the refr
   // Ten cinemas per chain, each with one show; then GSC answers with a one-cinema list.
   const pack = (gsc, tgv) => {
     const cinemas = [...Array(gsc).keys()].map((i) => ["GSC", String(i), `G${i}`]).concat([...Array(tgv).keys()].map((i) => ["TGV", String(i), `T${i}`]));
-    return { cinemas, shows: cinemas.map((_, i) => [0, i, 0, 600, 0, 0, 0]) };
+    return { version: 3, cinemas, shows: cinemas.map((_, i) => [0, i, 0, 600, 0, 0, 0]) };
   };
   assert.deepEqual(snapshotRegressions(pack(10, 10), pack(10, 10)), []);
   assert.deepEqual(snapshotRegressions(pack(10, 10), pack(7, 12)), []);
@@ -97,4 +97,43 @@ test("snapshotRegressions: a chain that lost most of its cinemas blocks the refr
   // A recovery (the published one was the short one) and a first deploy are fine.
   assert.deepEqual(snapshotRegressions(pack(1, 10), pack(10, 10)), []);
   assert.deepEqual(snapshotRegressions(null, pack(10, 10)), []);
+});
+
+test("version 4 and the legacy version 3 hold the same shows, both ways", () => {
+  const v4 = JSON.parse(JSON.stringify(encodeSnapshot(sampleDays(), "2026-10-14T06:00:00.000Z")));
+  assert.equal(v4.version, 4);
+  const v3 = JSON.parse(JSON.stringify(legacySnapshot(v4)));
+  assert.equal(v3.version, 3);
+  assert.equal(v3.slots, undefined);
+  assert.ok(v3.shows.every((row) => row.length === 7));
+  const shows = (snap) => decodeSnapshot(snap).showtimes.sort(byKey);
+  assert.deepEqual(shows(v3), shows(v4));
+  assert.deepEqual(shows(compactSnapshot(v3)), shows(v4));
+  assert.ok(JSON.stringify(v4).length < JSON.stringify(v3).length);
+  // Either version can be compared against the other.
+  assert.deepEqual(snapshotRegressions(v3, v4), []);
+  assert.deepEqual(snapshotRegressions(v4, v3), []);
+});
+
+test("version 4 keeps sold-out flags, after-midnight and even negative minutes", () => {
+  const rows = [
+    [0, 2, 1, 1500, 0, 1, 1],
+    [0, 2, 1, -30, 0, 1, 0],
+    [0, 2, 1, 600, 2, 1, 0],
+    [1, 0, 0, 600, 0, 0, 1],
+    [1, 0, 3, 600, 0, 0, 0],
+    [1, 4, 0, 610, 0, 0, 0],
+  ];
+  const v3 = { version: 3, generated_at: "x", days: ["a", "b"], errors: {}, cinemas: [], movies: [], labels: ["", "IMAX", "Hall 1"], shows: rows };
+  const sorted = (r) => [...r].sort((a, b) => a.join() < b.join() ? -1 : 1);
+  assert.deepEqual(sorted(snapshotRows(compactSnapshot(v3))), sorted(rows));
+  assert.throws(() => snapshotRows({ version: 4, shows: [0, 0, 0, 1, 600, 9], slots: [] }), /broken/);
+  assert.throws(() => snapshotRows({ version: 2, shows: [] }), /unknown/);
+});
+
+test("the builder's no-repeats mark survives both versions; an unmarked file says so", () => {
+  const marked = { ...encodeSnapshot(sampleDays(), "2026-10-14T06:00:00.000Z"), unique: true };
+  assert.equal(decodeSnapshot(marked).unique, true);
+  assert.equal(decodeSnapshot(JSON.parse(JSON.stringify(legacySnapshot(marked)))).unique, true);
+  assert.equal(decodeSnapshot(encodeSnapshot(sampleDays(), "x")).unique, false);
 });

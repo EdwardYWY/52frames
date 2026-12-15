@@ -64,16 +64,19 @@ export function normalizeLanguage(language) {
   return LANGUAGE_ALIASES[value.toLowerCase()] || value;
 }
 
-// Shows are never changed once made, so each one's key is worked out once: the page asks for it
-// tens of thousands of times per render (a snapshot holds ~20k shows).
-const groupKeys = new WeakMap();
+// The page asks for this tens of thousands of times per render (a snapshot holds ~40k shows), but
+// there are only a few hundred movie and language pairs: work each one out once, keyed by the two
+// strings, so a lookup builds no string.
+const groupKeys = new Map(); // movie_key -> language -> group key
 
 export function movieGroupKey(show) {
-  let key = groupKeys.get(show);
+  let byLanguage = groupKeys.get(show.movie_key);
+  if (!byLanguage) groupKeys.set(show.movie_key, (byLanguage = new Map()));
+  let key = byLanguage.get(show.language);
   if (key === undefined) {
     const language = normalizeLanguage(show.language).toLowerCase();
     key = `${show.movie_key}${language ? `|${language}` : ''}`;
-    groupKeys.set(show, key);
+    byLanguage.set(show.language, key);
   }
   return key;
 }
