@@ -63,7 +63,8 @@ longer than one region (about 10 s for Klang Valley).
 ## Website (GitHub Pages)
 
 <https://edwardywy.github.io/52frames/> is a static page in [`site/`](site/): plain ES modules, no
-build step, no dependencies.
+build step, no dependencies. `site/` runs as is; the deploy only minifies its copy (esbuild, one
+file at a time) to cut the download by about a third.
 
 - **Movies**: a poster grid across all published booking dates, including advance sales.
   A date strip (All by default) shows only what's on a chosen day.
