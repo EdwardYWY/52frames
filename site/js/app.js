@@ -116,18 +116,37 @@ function indexOf(shows) {
       return map;
     }
     let movies, days;
+    const movieDays = new Map();
     index = {
       size: shows.length,
       get byMovie() { return movies ??= buckets(movieGroupKey); },
       get byDay() { return days ??= buckets(show => show.business_date); },
+      /** One movie's shows by booking date (date -> shows), made the first time that movie is asked for. */
+      movieDays(key) {
+        let byDate = movieDays.get(key);
+        if (!byDate) {
+          byDate = new Map();
+          for (const show of index.byMovie.get(key) || []) {
+            const list = byDate.get(show.business_date);
+            if (list) list.push(show);
+            else byDate.set(show.business_date, [show]);
+          }
+          movieDays.set(key, byDate);
+        }
+        return byDate;
+      },
     };
     indexes.set(shows, index);
   }
   return index;
 }
 
-/** The booking dates a movie has in `shows`, among those passing `keep`, in order. */
-const movieDates = (shows, key, keep) => [...new Set((indexOf(shows).byMovie.get(key) || []).filter(keep).map((s) => s.business_date))].sort();
+/**
+ * The booking dates a movie has in `shows`, among those passing `keep`, in order. A popular movie
+ * has ~30k shows over ~35 dates: each date stops at its first show that passes.
+ */
+const movieDates = (shows, key, keep) =>
+  [...indexOf(shows).movieDays(key)].filter(([, list]) => list.some(keep)).map(([date]) => date).sort();
 
 /** The booking dates in `shows` from today on. */
 const upcomingDates = (shows) => [...indexOf(shows).byDay.keys()].filter((d) => d >= todayMyt()).sort();
@@ -263,8 +282,11 @@ function formatDateParts(iso) {
   };
 }
 
-const selectedChains = () => [...document.querySelectorAll("input[name=chain]:checked")].map((c) => c.value);
-const selectedGroup = () => document.querySelector("input[name=group]:checked")?.value || "time";
+// The chain and grouping inputs are fixed in index.html: find them once. A ":checked" query searches
+// the whole document, thousands of schedule rows with a movie open, and these run on every render.
+let chainBoxes, groupRadios;
+const selectedChains = () => (chainBoxes ??= [...document.querySelectorAll("input[name=chain]")]).filter((c) => c.checked).map((c) => c.value);
+const selectedGroup = () => (groupRadios ??= [...document.querySelectorAll("input[name=group]")]).find((r) => r.checked)?.value || "time";
 const regionLabel = (select = $("region")) => select.selectedOptions[0].text;
 
 // ---------------------------------------------------------------- distance
@@ -775,9 +797,11 @@ async function load(view = state.main) {
     if (dates.length && !dates.includes(view.date)) view.date = dates[0];
   }
   if (snap && (view === state.main || snap.days.includes(view.date))) {
-    view.cinemas = snap.cinemas.filter((c) => inScope(c.chain, c.region, chains, region));
     const pool = view === state.main ? snap.showtimes : indexOf(snap.showtimes).byDay.get(view.date) || [];
-    view.shows = pool.filter((s) => inScope(s.chain, s.region, chains, region));
+    // The same list for the same scope, so going back to a region reuses its indexes and searches.
+    const scope = scopeOf(snap, pool, chains, region);
+    view.cinemas = scope.cinemas;
+    view.shows = scope.shows;
     view.errors = (snap.errors[date] || []).filter((e) =>
       /could not load cinemas/.test(e) ? chains.some((c) => e.startsWith(c)) : view.cinemas.some((c) => e.startsWith(`${c.chain} ${c.name}:`)),
     );
@@ -862,6 +886,23 @@ async function load(view = state.main) {
   }
   if (!current()) return;
   finishLoad(view);
+}
+
+// Per snapshot list (all days, or one day): chains + region -> the cinemas and shows in it.
+const scopes = new WeakMap();
+function scopeOf(snap, pool, chains, region) {
+  let byScope = scopes.get(pool);
+  if (!byScope) scopes.set(pool, (byScope = new Map()));
+  const key = `${chains.join(",")}|${region}`;
+  let scope = byScope.get(key);
+  if (!scope) {
+    scope = {
+      cinemas: snap.cinemas.filter((c) => inScope(c.chain, c.region, chains, region)),
+      shows: pool.filter((s) => inScope(s.chain, s.region, chains, region)),
+    };
+    byScope.set(key, scope);
+  }
+  return scope;
 }
 
 /** In the chosen region and chains. */
@@ -999,6 +1040,20 @@ function movieCard(summary) {
 const searchText = () => $("q").value.trim();
 
 let gridSearch = { shows: null, days: new Map() };
+// Recent grid searches per show list and filters, so switching a filter back (concerts, hall,
+// region) is instant. A few per list: each holds references to every show it covers.
+const gridSearches = new WeakMap(); // shows -> Map(filters -> Map(date -> search))
+const RECENT_SEARCHES = 4;
+function searchesFor(shows, filters) {
+  let byFilters = gridSearches.get(shows);
+  if (!byFilters) gridSearches.set(shows, (byFilters = new Map()));
+  let days = byFilters.get(filters);
+  if (days) byFilters.delete(filters); // re-added below as the most recent
+  else days = new Map();
+  byFilters.set(filters, days);
+  if (byFilters.size > RECENT_SEARCHES) byFilters.delete(byFilters.keys().next().value);
+  return days;
+}
 // What the grid was last drawn from: render() runs on every change, including ones in the movie
 // view, and rebuilding ~150 cards from ~20k shows each time made the movie view lag.
 let gridDrawn = { shows: null, sig: "" };
@@ -1031,7 +1086,7 @@ function renderGrid() {
     const keys = view.cinemas.length ? view.cinemas.map(c => `${c.chain}|${c.name}`) : [...new Set(view.shows.map(venueKey))];
     fillCinemaSelect($("cinema"), keys, allCinemasLabel());
     fillHallSelect($("hall"), view.shows);
-    gridSearch = { shows: view.shows, filters, days: new Map() };
+    gridSearch = { shows: view.shows, filters, days: searchesFor(view.shows, filters) };
   }
   if (!gridSearch.days.has(state.date)) {
     const atMain = matchesMain();
@@ -1368,19 +1423,30 @@ function venueBlock(key, shows, now, forceOpen) {
   const preview = previewFrom.slice(0, 4).map((s) => overnightLabel(s)).join("  ");
   const upcoming = shows.find((s) => s.start >= now && !s.sold_out);
   const km = kmLabel(kmTo(key));
+  const open = forceOpen || state.openVenues.has(key);
+  // A closed cinema's times are made when it's first opened: grouped by cinema, a popular movie
+  // has thousands of times across a hundred cinemas, nearly all folded away. Filled on the
+  // summary's click (before the browser opens it, so it never shows empty) and on toggle (opened
+  // any other way).
+  const times = el("div", { class: "times" }, open ? shows.map((s) => timeChip(s, now)) : null);
+  const fill = () => {
+    if (!times.firstChild) times.append(...shows.map((s) => timeChip(s, now)));
+  };
   return el(
     "details",
     {
       class: `venue${isStarred(key) ? " starred" : ""}`,
-      open: forceOpen || state.openVenues.has(key),
+      open,
       ontoggle: (e) => {
-        if (e.currentTarget.open) state.openVenues.add(key);
-        else state.openVenues.delete(key);
+        if (e.currentTarget.open) {
+          fill();
+          state.openVenues.add(key);
+        } else state.openVenues.delete(key);
       },
     },
     el(
       "summary",
-      {},
+      { onclick: fill },
       starButton(key, shows[0].region),
       el(
         "span",
@@ -1397,7 +1463,7 @@ function venueBlock(key, shows, now, forceOpen) {
       ),
       el("span", { class: "chev", "aria-hidden": "true" }),
     ),
-    el("div", { class: "times" }, shows.map((s) => timeChip(s, now))),
+    times,
   );
 }
 
@@ -1592,12 +1658,14 @@ function renderSheet() {
 
 // ---------------------------------------------------------------- routing
 
+let modalBehind; // the page behind the movie view and Starred panel (fixed in index.html)
 /** With the movie view or the Starred panel open, the page behind can't be scrolled, clicked or tabbed into. */
 function syncModal() {
   const stars = !$("stars").hidden;
   const open = Boolean(state.movieKey) || stars;
   document.body.classList.toggle("locked", open);
-  for (const node of document.querySelectorAll("body > header, body > nav, body > main, #page-top")) node.inert = open;
+  modalBehind ??= [...document.querySelectorAll("body > header, body > nav, body > main, #page-top")];
+  for (const node of modalBehind) node.inert = open;
   $("sheet").inert = stars;
 }
 
