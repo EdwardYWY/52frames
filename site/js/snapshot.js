@@ -14,7 +14,7 @@
 // dMovie from its movie (from 0 on a new cinema); dMinute from the previous show in the group
 // (from 0 for its first). `slot` indexes `slots`: [experience, hall, soldOut], the labels as in v3.
 
-import { addDays, makeShowtime } from "./models.js?v=32";
+import { addDays, makeShowtime } from "./models.js?v=38";
 import { tgvCinemaName } from "./places.js?v=32";
 
 export const SNAPSHOT_URL = "data/showtimes.v4.json";
@@ -222,8 +222,7 @@ export function decodeSnapshot(snap) {
       starts[day].set(minute, start);
     }
     return {
-      ...movie,
-      genres: movie.genres.slice(),
+      ...movie, // genres and tags are shared with the movie's other shows: nothing changes them
       chain: cinema.chain,
       cinema_id: cinema.cinema_id,
       cinema_name: cinema.name,
@@ -237,7 +236,8 @@ export function decodeSnapshot(snap) {
       longitude: cinema.longitude,
     };
   });
-  return { days: snap.days, errors: snap.errors || {}, cinemas, showtimes, generatedAt: snap.generated_at };
+  // `unique`: the builder already dropped repeated sessions (uniqueShows), so the page needn't.
+  return { days: snap.days, errors: snap.errors || {}, cinemas, showtimes, generatedAt: snap.generated_at, unique: snap.unique === true };
 }
 
 /** Per chain, how many cinemas have at least one show in a packed snapshot. */

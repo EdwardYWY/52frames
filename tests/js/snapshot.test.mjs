@@ -130,3 +130,10 @@ test("version 4 keeps sold-out flags, after-midnight and even negative minutes",
   assert.throws(() => snapshotRows({ version: 4, shows: [0, 0, 0, 1, 600, 9], slots: [] }), /broken/);
   assert.throws(() => snapshotRows({ version: 2, shows: [] }), /unknown/);
 });
+
+test("the builder's no-repeats mark survives both versions; an unmarked file says so", () => {
+  const marked = { ...encodeSnapshot(sampleDays(), "2026-10-14T06:00:00.000Z"), unique: true };
+  assert.equal(decodeSnapshot(marked).unique, true);
+  assert.equal(decodeSnapshot(JSON.parse(JSON.stringify(legacySnapshot(marked)))).unique, true);
+  assert.equal(decodeSnapshot(encodeSnapshot(sampleDays(), "x")).unique, false);
+});

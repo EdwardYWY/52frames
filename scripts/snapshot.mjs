@@ -18,7 +18,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
-import { mapLimit } from "../site/js/aggregator.js";
+import { mapLimit, uniqueShows } from "../site/js/aggregator.js";
 import { todayMyt } from "../site/js/models.js";
 import { GSC, findGscSlug, gscMovieSlugs, parseGscSubtitles } from "../site/js/providers.js";
 import { SNAPSHOT_MAX_AGE_MS, compactSnapshot, decodeSnapshot, encodeSnapshot, legacySnapshot, snapshotRegressions } from "../site/js/snapshot.js";
@@ -132,13 +132,16 @@ async function build() {
   const fatal = result.errors.filter((e) => e.includes("could not load"));
   if (fatal.length || result.errors.length > MAX_REQUEST_ERRORS) throw new Error(result.errors.join('\n'));
   if (result.errors.length) console.log(`publishing despite ${result.errors.length} failed request(s):\n  ${result.errors.join("\n  ")}`);
+  // Repeats are dropped here, once, and the file says so: each browser would otherwise spend
+  // ~100 ms (on a phone) doing it on every visit.
+  result.showtimes = uniqueShows(result.showtimes);
   const dates = [...new Set([todayMyt(), ...result.showtimes.map(s => s.business_date)])].sort();
   const days = dates.map(date => ({ date, cinemas: result.cinemas, errors: [], showtimes: result.showtimes.filter(s => s.business_date === date) }));
   await addGscMovieInfo(days);
   const total = days.reduce((n, d) => n + d.showtimes.length, 0);
   // Every cinema failing (e.g. an API change) must not replace a good snapshot with an empty one.
   if (!total && days.every((d) => d.errors.length)) throw new Error("no showtimes at all, every day had errors");
-  const snapshot = encodeSnapshot(days, new Date().toISOString());
+  const snapshot = { ...encodeSnapshot(days, new Date().toISOString()), unique: true };
   // A chain answering with a short cinema list (and no error) must not replace a good snapshot.
   const before = args.guard && args.force !== "1" && args.force !== "true" ? await published(args.guard) : null;
   const lost = before ? snapshotRegressions(before, snapshot) : [];

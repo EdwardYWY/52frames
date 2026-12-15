@@ -4,7 +4,7 @@
 // Nothing here touches the page. Network and XML parsing are injectable so Node tests can
 // run the parsers against tests/fixtures/ without a browser.
 
-import { floatOrNull, intOrNull, makeShowtime, normalizeSubtitles } from "./models.js?v=32";
+import { floatOrNull, intOrNull, makeShowtime, normalizeSubtitles } from "./models.js?v=38";
 import { tgvCinemaName } from "./places.js?v=32";
 
 // ---------------------------------------------------------------------------- GSC

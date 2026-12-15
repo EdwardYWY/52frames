@@ -2,13 +2,13 @@
 // sheet with its schedule, and a panel to manage starred cinemas. Fetching and parsing live in providers.js; grouping and caching in
 // aggregator.js.
 
-import { collectShowtimes, createCache, filterShowtimes, lightPosters, summarizeMovies, uniqueShows } from "./aggregator.js?v=34";
-import { REGIONS, movieGroupKey, distanceKm, todayMyt } from "./models.js?v=32";
+import { collectShowtimes, createCache, filterShowtimes, lightPosters, summarizeMovies, uniqueShows } from "./aggregator.js?v=38";
+import { REGIONS, movieGroupKey, distanceKm, todayMyt } from "./models.js?v=38";
 import { GSC_PREMIUM_HALL_GROUPS, TGV_LOCATIONS, TGV_NAMES } from "./places.js?v=32";
-import { createProviders, domParseXml } from "./providers.js?v=32";
+import { createProviders, domParseXml } from "./providers.js?v=38";
 import { enhanceSelect } from "./select.js?v=32";
-import { createMovieSearch, isConcert, screeningLabel, overnightLabel } from "./browse.js?v=34";
-import { loadSnapshot } from "./snapshot.js?v=37";
+import { createMovieSearch, isConcert, screeningLabel, overnightLabel } from "./browse.js?v=38";
+import { loadSnapshot } from "./snapshot.js?v=38";
 import { hallLabel, hallTypes, sortHallTypes } from "./halls.js?v=32";
 import { enableSeatPreview } from "./seatmap.js?v=32";
 // Keep early interactions while the optional module loads, without delaying the app.
@@ -785,7 +785,7 @@ async function load(view = state.main) {
     view.progress = { done: view.cinemas.length, total: view.cinemas.length };
     view.source = snap.generatedAt;
     view.stale = Boolean(snap.stale);
-    finishLoad(view);
+    finishLoad(view, true);
     return;
   }
 
@@ -803,7 +803,7 @@ async function load(view = state.main) {
         view.stale = true;
         render();
       }
-      const { collectCatalogue } = await import("./catalog.js?v=36");
+      const { collectCatalogue } = await import("./catalog.js?v=38");
       if (!current()) return;
       const result = await collectCatalogue({ parseXml: domParseXml, chains, region, signal: controller.signal,
         onProgress: progress => { if (current()) { view.progress = progress; scheduleRender(); } } });
@@ -825,7 +825,7 @@ async function load(view = state.main) {
     if (available.length && !state.main.loading) {
       view.shows = available;
       view.cinemas = state.main.cinemas.filter((c) => inScope(c.chain, c.region, chains, region));
-      finishLoad(view);
+      finishLoad(view, true);
       return;
     }
     await collectShowtimes(date, {
@@ -870,9 +870,10 @@ function inScope(chain, region, chains = selectedChains(), wanted = $("region").
   return chains.includes(chain) && (!wanted || String(region).toLowerCase().includes(wanted));
 }
 
-function finishLoad(view) {
+/** `unique`: the shows come from a list already cleared of repeats (the snapshot, the main page). */
+function finishLoad(view, unique = false) {
   view.loading = false;
-  view.shows = uniqueShows(view.shows);
+  if (!unique) view.shows = uniqueShows(view.shows);
   // Every cinema answered (or most did) and none has a show: that day isn't published yet.
   const answered = view.progress.done - view.errors.filter((e) => !e.includes("could not load cinemas")).length;
   if (!view.shows.length && answered > 0) state.emptyDates.add(emptyKey(view));
@@ -888,7 +889,11 @@ const snapshotOnce = () =>
     keepExpired: true,
   }).then((snap) => {
     if (!snap) return null;
-    const folded = { ...snap, cinemas: foldCinemas(snap.cinemas), showtimes: foldShows(snap.showtimes) };
+    const cinemas = foldCinemas(snap.cinemas); // first: it finds the premium halls foldShows moves
+    const shows = foldShows(snap.showtimes);
+    // Repeats are dropped once (by the builder, or here for an older file), so every view cut
+    // from the snapshot is already clear of them.
+    const folded = { ...snap, cinemas, showtimes: snap.unique ? shows : uniqueShows(shows) };
     rememberCinemaPlaces(folded.cinemas);
     // Too old to rely on: only shown on the main page until the live fetch replaces it.
     if (snap.expired) {
