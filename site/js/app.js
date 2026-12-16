@@ -785,7 +785,9 @@ async function load(view = state.main) {
     render();
     return;
   }
-  render();
+  // With the snapshot in hand the shows are ready within this task: drawing "Loading" first would
+  // be thrown away before it's ever painted (and doubles the cost of opening a movie).
+  if (!(state.snap && (view === state.main || state.snap.days.includes(date)))) render();
 
   // The shared snapshot (one file, refreshed every 6 h) covers most visits with no calls to the
   // chains at all; fetch live only for a day it doesn't have, or when it's missing or stale.
@@ -1467,26 +1469,44 @@ function venueBlock(key, shows, now, forceOpen) {
   );
 }
 
+// A schedule row is copied from one of these and filled in: much cheaper than building each part.
+let rowParts;
+function timeRowParts() {
+  const blank = (tag) =>
+    el(tag, { class: "trow" },
+      el("span", { class: "trow-time" }),
+      el("span", { class: "trow-where" }, el("span", { class: "chain" }), el("span")),
+      el("span", { class: "trow-what mono" }),
+      el("span", { class: "trow-go mono" }),
+      tag === "a" ? el("span", { class: "sr-only" }, " (opens in a new tab)") : null);
+  return {
+    a: blank("a"),
+    div: blank("div"),
+    overnight: el("span", { class: "overnight", title: "After midnight, on the following calendar day" }, "+1"),
+    star: el("span", { class: "card-star", title: "Starred cinema" }, "★"),
+  };
+}
+
 function timeRow(show, now) {
+  rowParts ??= timeRowParts();
   const overnight = show.start.slice(0, 10) > show.business_date;
   const past = show.start < now;
   const key = venueKey(show);
+  const starred = isStarred(key);
   const km = kmLabel(kmTo(key));
-  const row = el(
-    show.booking_url ? "a" : "div",
-    { class: `trow${show.sold_out ? " full" : ""}${past ? " past" : ""}${isStarred(key) ? " starred" : ""}` },
-    el("span", { class: "trow-time" }, hhmm(show.start), overnight ? el("span", { class: "overnight", title: "After midnight, on the following calendar day" }, "+1") : null),
-    el(
-      "span",
-      { class: "trow-where" },
-      isStarred(key) ? el("span", { class: "card-star", title: "Starred cinema" }, "★") : null,
-      el("span", { class: `chain ${show.chain}` }, show.chain),
-      el("span", {}, show.cinema_name),
-    ),
-    el("span", { class: "trow-what mono" }, [show.experience, show.hall, km].filter(Boolean).join(" · ")),
-    el("span", { class: "trow-go mono" }, show.sold_out ? "Sold out" : past ? "Started" : show.booking_url ? "Book ↗" : ""),
-    show.booking_url ? el("span", { class: "sr-only" }, " (opens in a new tab)") : null,
-  );
+  const row = (show.booking_url ? rowParts.a : rowParts.div).cloneNode(true);
+  row.className = `trow${show.sold_out ? " full" : ""}${past ? " past" : ""}${starred ? " starred" : ""}`;
+  const [time, where, what, go] = row.children;
+  time.textContent = hhmm(show.start);
+  if (overnight) time.append(rowParts.overnight.cloneNode(true));
+  if (starred) where.prepend(rowParts.star.cloneNode(true));
+  const chain = where.children[starred ? 1 : 0];
+  const name = where.lastElementChild;
+  chain.className = `chain ${show.chain}`;
+  chain.textContent = show.chain;
+  name.textContent = show.cinema_name;
+  what.textContent = [show.experience, show.hall, km].filter(Boolean).join(" · ");
+  go.textContent = show.sold_out ? "Sold out" : past ? "Started" : show.booking_url ? "Book ↗" : "";
   if (show.booking_url) Object.assign(row, { href: show.booking_url, target: "_blank", rel: "noopener" });
   allowSeatPreview(row, show);
   return row;
@@ -1498,12 +1518,40 @@ let trackedMovieKey = null;
 const HERO_SIZES = "500px";
 
 let sheetDetails = {};
+let sheetPending = null; // the movie whose view is opening: its panel is shown, its content comes next
+// How long drawing the last opened movie took (script only). Under FAST_OPEN_MS the whole view,
+// laid out and painted, fits in about one frame, so it opens in one step; otherwise in two.
+let lastOpenMs = Infinity;
+const FAST_OPEN_MS = 10;
+/** Run `fn` after the next frame is painted. */
+const afterPaint = (fn) => requestAnimationFrame(() => setTimeout(fn, 0));
+// One movie's shows -> its summary; the lists come from indexes, so they're the same arrays each time.
+const summaries = new WeakMap();
+function summaryOf(shows) {
+  if (!summaries.has(shows)) summaries.set(shows, summarizeMovies(shows)[0]);
+  return summaries.get(shows);
+}
+
+/**
+ * On a finger or mouse press on a movie, before its click: find its shows for the day it will open
+ * on, so the click only draws. A tap is ~50-100 ms between press and click.
+ */
+function prepareMovie(link) {
+  const snap = state.snap;
+  const key = decodeURIComponent(link.getAttribute("href").slice("#/movie/".length).split("?")[0]);
+  if (!snap || state.movieKey) return;
+  const date = link.dataset.next || movieDates(state.main.shows, key, matchesSheetStart())[0];
+  const pool = indexOf(snap.showtimes).byDay.get(date);
+  if (!pool) return;
+  const { shows } = scopeOf(snap, pool, selectedChains(), $("region").value);
+  summaryOf(indexOf(shows).byMovie.get(key) || []);
+}
 function renderSheet() {
   const key = state.movieKey;
   const view = state.sheet;
   if (sheetDetails.shows !== view.shows || sheetDetails.size !== view.shows.length || sheetDetails.key !== key) {
-    const all = view.shows.filter(s => movieGroupKey(s) === key);
-    sheetDetails = { shows: view.shows, size: view.shows.length, key, all, summary: summarizeMovies(all)[0] };
+    const all = indexOf(view.shows).byMovie.get(key) || [];
+    sheetDetails = { shows: view.shows, size: view.shows.length, key, all, summary: summaryOf(all) };
   }
   const { all } = sheetDetails;
   const summary = sheetDetails.summary || state.lastSummary.get(key);
@@ -1513,7 +1561,8 @@ function renderSheet() {
   }
   if (summary && state.lastSummary.has(key)) summary.title = state.lastSummary.get(key).title;
 
-  if (sheetKey !== key) {
+  const opened = sheetKey !== key; // a newly opened movie: its panel is at the top
+  if (opened) {
     sheetKey = key;
     state.openVenues.clear();
     state.showStarted = false;
@@ -1607,10 +1656,10 @@ function renderSheet() {
     // Fill the viewport first, preserving the current scroll position when filters change.
     const panel = $("sheet").querySelector(".sheet-panel");
     let offset = 0;
-    function appendSections(limit) {
+    function appendSections(limit, size = 32) {
       const sections = [];
       while (offset < shows.length && offset < limit) {
-        const batch = shows.slice(offset, offset + 32);
+        const batch = shows.slice(offset, offset + size);
         const section = el("div", { class: "time-section" }, batch.map(s => timeRow(s, now)));
         section.style.setProperty("--row-count", batch.length);
         sections.push(section);
@@ -1618,7 +1667,10 @@ function renderSheet() {
       }
       rows.append(...sections);
     }
-    appendSections(Math.ceil((panel.scrollTop + window.innerHeight) / 32) + 16);
+    // Only the rows that can be on screen (each ~50 px) before the first paint, as one section.
+    // Reading scrollTop lays the page out at once; a newly opened panel is at the top anyway.
+    const onScreen = Math.ceil(((opened ? 0 : panel.scrollTop) + window.innerHeight) / 48) + 1;
+    appendSections(onScreen, onScreen);
     $("m-schedule").replaceChildren(...(startedNote ? [startedNote] : []), rows);
     // Let input events run between batches. A filter change replaces the list.
     function fillRemaining() {
@@ -1626,7 +1678,8 @@ function renderSheet() {
       appendSections(offset + 224);
       if (offset < shows.length) setTimeout(fillRemaining, 0);
     }
-    if (offset < shows.length) setTimeout(fillRemaining, 0);
+    // After the frame is painted, so the rest never holds up the first view.
+    if (offset < shows.length) requestAnimationFrame(() => setTimeout(fillRemaining, 0));
     return;
   }
 
@@ -1727,6 +1780,9 @@ function route() {
     else moved = showPage(hash === "#/cinemas" ? "cinemas" : "movies");
   }
   const opening = key && !state.movieKey;
+  // The panel keeps its scroll while hidden: put it back to the top on the way out, while its layout
+  // is fresh, rather than on the way in, where setting it forces a layout before anything is drawn.
+  if (!key && state.movieKey) $("sheet").querySelector(".sheet-panel").scrollTop = 0;
   state.movieKey = key;
   $("sheet").hidden = !key;
   syncModal();
@@ -1738,12 +1794,34 @@ function route() {
     $("to-top").hidden = true;
     state.sheet.date = state.pendingSheetDate || movieDates(state.main.shows, key, matchesSheetStart())[0] || todayMyt();
     state.pendingSheetDate = null;
-    load(state.sheet);
     returnFocus = document.activeElement;
-    $("sheet").querySelector(".sheet-panel").scrollTop = 0;
-    requestAnimationFrame(() => $("sheet").querySelector(".close").focus({ preventScroll: true }));
+    const fill = () => {
+      const started = performance.now();
+      load(state.sheet).then(() => { lastOpenMs = performance.now() - started; });
+      // Focus once the schedule is painted: moving focus lays the page out, holding that paint up.
+      afterPaint(() => {
+        if (state.movieKey === key) $("sheet").querySelector(".close").focus({ preventScroll: true });
+      });
+    };
+    if (lastOpenMs < FAST_OPEN_MS) fill();
+    else {
+      // A slower device: answer the tap within a frame with the panel and title (known from the
+      // grid), and fill in the dates, details and schedule once that is painted. Until then the
+      // previous movie's content is hidden (style.css: .sheet.opening).
+      sheetPending = key;
+      $("sheet").classList.add("opening");
+      $("m-title").replaceChildren(...withLang(state.lastSummary.get(key)?.title || ""));
+      afterPaint(() => {
+        if (sheetPending !== key) return;
+        sheetPending = null;
+        $("sheet").classList.remove("opening");
+        fill();
+      });
+    }
   }
   if (!key) {
+    sheetPending = null;
+    $("sheet").classList.remove("opening");
     seatPreview?.close();
     sheetKey = null;
     trackedMovieKey = null;
@@ -1899,7 +1977,7 @@ function render() {
     renderActiveFilters($("c-active-filters"), "cinemas");
     renderCinemas();
   } else renderCinema();
-  if (state.movieKey) renderSheet();
+  if (state.movieKey && !sheetPending) renderSheet(); // a movie still opening draws once it's open
   renderStars();
   for (const d of dropdowns) d.sync();
   syncAddress();
@@ -2045,12 +2123,26 @@ function init() {
   });
 
   // A movie link on any page (grid card, cinema page) opens the movie on the day it next shows there.
+  // Get a movie ready while the finger is still down (or the card has keyboard focus).
+  const preparing = (e) => {
+    const link = e.target.closest?.('a[href^="#/movie/"]');
+    if (link) prepareMovie(link);
+  };
+  document.addEventListener("pointerdown", preparing, { passive: true });
+  document.addEventListener("focusin", preparing);
   document.addEventListener("click", (e) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey) return;
     const link = e.target.closest?.('a[href^="#/movie/"]');
     if (link) {
       cameFromGrid = true;
       state.pendingSheetDate = link.dataset.next || null;
+      // Open in this task: the browser's own hashchange comes a task later (a frame, on a phone).
+      // Same history entry and the same hashchange listeners as following the link.
+      if (!e.defaultPrevented && !link.target) {
+        e.preventDefault();
+        history.pushState(null, "", link.getAttribute("href"));
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+      }
     }
     if (e.target.closest?.("a.crow-link")) cameFromCinemas = true;
   });

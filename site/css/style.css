@@ -405,6 +405,12 @@ select:focus { outline: none; border-bottom-color: var(--focus); background: var
 
 .sheet { position: fixed; inset: 0; z-index: 20; display: flex; justify-content: center; align-items: flex-start; padding: var(--sp-6) var(--sp-4); }
 .sheet-backdrop { position: absolute; inset: 0; background: var(--scrim); }
+/* A movie view that's opening shows its panel and title first; the rest (still the previous
+   movie's) is skipped until it's filled a frame later (app.js: route). */
+.sheet.opening :is(#m-dates, .m-side, .m-main) { content-visibility: hidden; visibility: hidden; }
+.sheet.opening .sheet-panel { align-content: start; } /* the header keeps its height */
+/* At its usual full height, so the panel doesn't grow when the schedule arrives. */
+@media (min-width: 861px) { .sheet.opening .sheet-panel { height: calc(100vh - 56px); height: calc(100dvh - 56px); } }
 .sheet-panel {
   position: relative; width: min(1120px, 100%); max-height: calc(100vh - 56px); max-height: calc(100dvh - 56px); overflow: auto;
   display: grid; grid-template-columns: 300px minmax(0, 1fr);
@@ -627,6 +633,10 @@ a.trow:hover .trow-what, a.trow:hover .trow-go, a.trow.holding .trow-what, a.tro
   .m-head { padding: var(--sp-2) var(--pad-panel); }
   .m-head-row { gap: var(--sp-3); margin-bottom: var(--sp-2); }
   .stars-sheet .close { top: 12px; left: 16px; right: auto; }
+  /* The movie view covers the whole screen here: the page behind isn't styled, laid out or painted
+     while it's open (it's inert anyway). It keeps its height (auto), so its scroll position stays. */
+  body > main, body > header, body > nav { contain-intrinsic-size: auto none; }
+  body.locked:has(> .sheet:not([hidden])) > :is(main, header, nav) { content-visibility: hidden; }
 }
 
 @media (max-width: 560px) {
