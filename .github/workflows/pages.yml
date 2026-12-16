@@ -4,11 +4,12 @@ on:
   push:
     branches: [main]
   pull_request:
-  # Try every 3 hours, off the hour (GitHub delays or skips scheduled runs, often for hours). A run
-  # fetches a new snapshot only when the published one is over 5 hours old, so the chains still see
-  # about one refresh every 6 hours.
+  # Try every hour, off the hour: GitHub delays or skips most scheduled runs (often only 1-2 a day
+  # start), so more attempts mean fewer long gaps. A run fetches a new snapshot only when the
+  # published one is over 5 hours old, so the chains still see at most one refresh every ~5 hours;
+  # the other runs just republish in ~20 s. Actions minutes are free on a public repo.
   schedule:
-    - cron: "17 */3 * * *"
+    - cron: "17 * * * *"
   workflow_dispatch:
     inputs:
       force:
