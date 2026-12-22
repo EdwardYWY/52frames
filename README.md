@@ -100,8 +100,10 @@ file at a time) to cut the download by about a third.
   sentence-case labels, 7:1 text contrast in both themes (4.5:1 for started and sold-out times), and no motion when the device asks for
   reduced motion.
   No contour generation or animation runs in the browser.
-- **Posters** come from both chains; when both have one, the higher-resolution one is used where
-  it matters (GSC's 500 px poster in the movie view) and the browser picks a lighter one for the grid.
+- **Posters** come from both chains. The deploy makes small WebP copies of them (500 and 240 px wide,
+  `scripts/posters.mjs`), because GSC serves PNGs of up to 1 MB each; the browser picks the size the
+  screen needs. Copies already published are reused, so each poster is fetched from its chain once. A
+  poster that can't be copied, and the live fallback, use the chain's own address.
 - **Cinema names** use GSC's "Town - Mall" style for both chains: TGV's "TGV 1 Utama" shows as
   "Petaling Jaya - 1 Utama" (table `TGV_NAMES` in `site/js/places.js`, mirrored in
   `cinema_showtimes/tgv.py`; a new TGV cinema shows as "<State> - <name>" until it's added there).
@@ -346,7 +348,7 @@ page views. Search rendering remains immediate; only its analytics event is debo
 To verify after publishing, browse the production site and check GA4 Realtime/DebugView and browser
 network requests. Local tests validate queued commands and mocked tag loading without sending real
 visitor data; they do not prove that the property is receiving production events. To disable analytics,
-remove the optional `import("./analytics.js?v=26")` initialization block in `site/js/app.js`. Replace the startup tracking queue with a no-op when removing that block.
+remove the optional `startAnalytics` block in `site/js/app.js`. Replace the startup tracking queue with a no-op when removing that block.
 
 Browser regression checks use Playwright installed separately: `node scripts/check-analytics.mjs`.
 Set `CHROMIUM_PATH` if using an existing Chromium executable. The checks mock Google and provider

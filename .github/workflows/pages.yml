@@ -75,6 +75,15 @@ jobs:
               --guard https://edwardywy.github.io/52frames/data/showtimes.json \
               --force "${{ inputs.force }}"
           fi
+      # Small WebP copies of the chains' posters (GSC's are ~1 MB PNGs). Published copies are reused,
+      # except on a manual run. If this fails, the snapshot keeps the chains' own poster addresses.
+      - name: Shrink posters
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          npm install --no-save --no-audit --no-fund sharp@0.35.6
+          node scripts/posters.mjs --snapshot _site/data/showtimes.v4.json --out _site/posters \
+            ${{ github.event_name != 'workflow_dispatch' && '--reuse https://edwardywy.github.io/52frames/posters/' || '' }}
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

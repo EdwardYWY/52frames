@@ -1,5 +1,5 @@
-import { movieGroupKey, normalizeLanguage, normalizeTitle } from './models.js?v=38';
-import { summarizeMovies } from './aggregator.js?v=38';
+import { movieGroupKey, normalizeLanguage, normalizeTitle } from './models.js?v=41';
+import { summarizeMovies } from './aggregator.js?v=41';
 
 // Asked once per show (~40k) on every grid build, over a few dozen distinct labels: remember each.
 const concertLabels = new Map();

@@ -351,6 +351,8 @@ select:focus { outline: none; border-bottom-color: var(--focus); background: var
 /* -------------------------------------------------------------- poster grid */
 
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: var(--sp-5) var(--sp-4); }
+/* Holds the first screen until the movies arrive, so the footer isn't drawn there and then pushed away. */
+.grid.loading { min-height: 100vh; align-content: start; }
 
 .card { position: relative; display: block; color: var(--ink); text-decoration: none; min-width: 0; }
 /* Cards off screen skip layout and paint until scrolled near: most of the grid on a first load.
@@ -744,6 +746,8 @@ a.trow:hover .trow-what, a.trow:hover .trow-go, a.trow.holding .trow-what, a.tro
 #m-dates::-webkit-scrollbar-thumb:hover, .dates::-webkit-scrollbar-thumb:hover { background: var(--accent); }
 #m-dates .day, .dates .day { flex: 0 0 48px; }
 .dates .day-all { flex-basis: 56px; }
+/* Until the dates arrive (none, or only "All"), keep the filled strip's height, scrollbar included. */
+.dates:not(:has(.day + .day)) { min-height: calc(4.5rem + 3px + var(--sp-3)); overflow-x: scroll; }
 .toolbar .field-dates { min-width: 0; }
 
 /* ----------------------------------------------------------- active filters
