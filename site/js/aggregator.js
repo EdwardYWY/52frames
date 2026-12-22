@@ -2,7 +2,7 @@
 // Ports cinema_showtimes/aggregator.py, plus a sessionStorage cache for the browser.
 
 export const CONCURRENCY = 6;
-import { movieGroupKey, normalizeLanguage, untaggedTitle } from './models.js?v=38';
+import { movieGroupKey, normalizeLanguage, untaggedTitle } from './models.js?v=41';
 export const CACHE_TTL_MS = 10 * 60 * 1000;
 // Bump when the cached shape of a showtime changes.
 const CACHE_PREFIX = "showtimes:v3:";
@@ -59,6 +59,8 @@ export function groupByMovie(showtimes) {
 // Known poster widths: GSC thumb_big is 500x750, thumb_medium 232x350; TGV "poster" is 436x650.
 // Used as srcset hints; the browser picks the smallest that is sharp enough, and when both chains
 // have a poster the higher-resolution one is first.
+// The deploy's own copies (scripts/posters.mjs) say their width in the name.
+const OWN_POSTER = /^posters\/(\w+)-(\d+)w\.webp$/;
 const POSTER_WIDTHS = { GSC: [500, 232], TGV: [436, 0] };
 
 /** Poster candidates for one movie, highest resolution first: [{url, width}]. */
@@ -66,8 +68,9 @@ export function posterCandidates(shows) {
   const seen = new Map();
   for (const s of shows) {
     const [big, small] = POSTER_WIDTHS[s.chain] || [300, 150];
-    if (s.poster_url && !seen.has(s.poster_url)) seen.set(s.poster_url, big || 300);
-    if (s.poster_small_url && !seen.has(s.poster_small_url)) seen.set(s.poster_small_url, small || 150);
+    const add = (url, width) => { if (url && !seen.has(url)) seen.set(url, Number(OWN_POSTER.exec(url)?.[2]) || width); };
+    add(s.poster_url, big || 300);
+    add(s.poster_small_url, small || 150);
   }
   return [...seen].map(([url, width]) => ({ url, width })).sort((a, b) => b.width - a.width);
 }
@@ -79,8 +82,14 @@ const HEAVY_POSTER = /\/\/poster\.gsc\.com\.my\//;
  * Poster candidates for a small poster (grid cards, cinema pages): a light one alone when the
  * movie has one. A movie with only GSC's gets the smallest, unless `allowHeavy` (wide screens,
  * where the browser may pick the sharper one) - so a phone doesn't fetch megabytes per card.
+ * With the deploy's own copies, both sizes of one picture: the browser picks by screen.
  */
 export function lightPosters(candidates, allowHeavy = false) {
+  const own = candidates.find((c) => OWN_POSTER.test(c.url));
+  if (own) {
+    const picture = OWN_POSTER.exec(own.url)[1];
+    return candidates.filter((c) => OWN_POSTER.exec(c.url)?.[1] === picture);
+  }
   const light = candidates.filter((c) => !HEAVY_POSTER.test(c.url));
   if (light.length) return light.slice(0, 1);
   return allowHeavy ? candidates : candidates.slice(-1);

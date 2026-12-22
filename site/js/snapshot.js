@@ -14,7 +14,7 @@
 // dMovie from its movie (from 0 on a new cinema); dMinute from the previous show in the group
 // (from 0 for its first). `slot` indexes `slots`: [experience, hall, soldOut], the labels as in v3.
 
-import { addDays, makeShowtime } from "./models.js?v=38";
+import { addDays, makeShowtime } from "./models.js?v=41";
 import { tgvCinemaName } from "./places.js?v=32";
 
 export const SNAPSHOT_URL = "data/showtimes.v4.json";
@@ -30,7 +30,7 @@ export const SNAPSHOT_VERSION = 4;
 /** Version 3, still published at the old address for pages loaded before version 4. */
 export const LEGACY_SNAPSHOT_VERSION = 3;
 
-const MOVIE_FIELDS = [
+export const MOVIE_FIELDS = [
   "chain",
   "movie_title",
   "duration_mins",

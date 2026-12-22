@@ -2,13 +2,13 @@
 // sheet with its schedule, and a panel to manage starred cinemas. Fetching and parsing live in providers.js; grouping and caching in
 // aggregator.js.
 
-import { collectShowtimes, createCache, filterShowtimes, lightPosters, summarizeMovies, uniqueShows } from "./aggregator.js?v=38";
-import { REGIONS, movieGroupKey, distanceKm, todayMyt } from "./models.js?v=38";
+import { collectShowtimes, createCache, filterShowtimes, lightPosters, summarizeMovies, uniqueShows } from "./aggregator.js?v=41";
+import { REGIONS, movieGroupKey, distanceKm, todayMyt } from "./models.js?v=41";
 import { GSC_PREMIUM_HALL_GROUPS, TGV_LOCATIONS, TGV_NAMES } from "./places.js?v=32";
-import { createProviders, domParseXml } from "./providers.js?v=38";
+import { createProviders, domParseXml } from "./providers.js?v=41";
 import { enhanceSelect } from "./select.js?v=32";
-import { createMovieSearch, isConcert, screeningLabel, overnightLabel } from "./browse.js?v=38";
-import { loadSnapshot } from "./snapshot.js?v=38";
+import { createMovieSearch, isConcert, screeningLabel, overnightLabel } from "./browse.js?v=41";
+import { loadSnapshot } from "./snapshot.js?v=41";
 import { hallLabel, hallTypes, sortHallTypes } from "./halls.js?v=32";
 import { enableSeatPreview } from "./seatmap.js?v=32";
 // Keep early interactions while the optional module loads, without delaying the app.
@@ -829,7 +829,7 @@ async function load(view = state.main) {
         view.stale = true;
         render();
       }
-      const { collectCatalogue } = await import("./catalog.js?v=38");
+      const { collectCatalogue } = await import("./catalog.js?v=41");
       if (!current()) return;
       const result = await collectCatalogue({ parseXml: domParseXml, chains, region, signal: controller.signal,
         onProgress: progress => { if (current()) { view.progress = progress; scheduleRender(); } } });
@@ -1108,6 +1108,7 @@ function renderGrid() {
     ? "Pick GSC, TGV or both in the Cinema menu to see what's showing."
     : view.loading ? "Loading movies and advance sales…" : state.date ? `No movies match these filters on ${shortDate(state.date)}.` : "No movies match these filters.";
   const grid = $("grid");
+  grid.classList.toggle("loading", view.loading && !movies.length);
   if (!movies.length) return grid.replaceChildren(emptyNote(empty, "movies"));
   const wanted = new Set(movies.map(movieCard));
   for (const child of [...grid.children]) if (!wanted.has(child)) child.remove();
@@ -1986,7 +1987,9 @@ function render() {
 // ---------------------------------------------------------------- wiring
 
 function init() {
-  import("./analytics.js?v=32").then((analytics) => {
+  // Analytics (~170 KB with Google's tag) waits for the showtimes, so it doesn't share the connection
+  // with them. Events until then are kept in pendingAnalytics.
+  const startAnalytics = () => import("./analytics.js?v=32").then((analytics) => {
     analytics.initAnalytics();
     track = analytics.track;
     const pending = pendingAnalytics;
@@ -2256,6 +2259,8 @@ function init() {
   route();
   // An active load renders the grid on completion, including the snapshot data.
   if (!state.main.loading) snapshotOnce().then((snap) => { if (snap) render(); });
+  const whenIdle = window.requestIdleCallback ? (fn) => requestIdleCallback(fn, { timeout: 2000 }) : (fn) => setTimeout(fn, 200);
+  snapshotOnce().finally(() => whenIdle(startAnalytics));
 }
 
 init();

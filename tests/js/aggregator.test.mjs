@@ -361,3 +361,14 @@ test("lightPosters: a small poster takes the light one alone, or GSC's smallest 
   assert.deepEqual(lightPosters([gscBig, gscMed], true), [gscBig, gscMed]);
   assert.deepEqual(lightPosters([]), []);
 });
+
+test("posters: the deploy's own copies give their width, and small posters offer both sizes of one picture", () => {
+  const gsc = { ...show("GSC", "Mid Valley", "Jailer 2", 20), poster_url: "posters/aa11-500w.webp", poster_small_url: "posters/aa11-240w.webp" };
+  const tgv = { ...show("TGV", "Pavilion KL", "Jailer 2", 21), poster_url: "posters/bb22-500w.webp", poster_small_url: "posters/bb22-240w.webp" };
+  const all = posterCandidates([gsc, tgv]);
+  assert.deepEqual(all.map((c) => c.width), [500, 500, 240, 240]);
+  assert.deepEqual(lightPosters(all), [
+    { url: "posters/aa11-500w.webp", width: 500 },
+    { url: "posters/aa11-240w.webp", width: 240 },
+  ]);
+});
