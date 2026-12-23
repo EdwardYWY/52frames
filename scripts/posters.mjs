@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // Shrink the posters for the published site. GSC serves PNGs (up to ~1 MB at 500 px wide), far more
-// than the rest of the page put together. This makes two WebP copies of each poster next to the
-// snapshot and points the snapshot at them. Run by .github/workflows/pages.yml after snapshot.mjs.
+// than the rest of the page put together. This makes copies of each poster next to the snapshot, in two
+// widths, and points the snapshot at the WebP ones. Each has an AVIF twin of the same name, about 40%
+// smaller, which the page offers to browsers that read it (avifSrcset in site/js/aggregator.js). Run by .github/workflows/pages.yml after snapshot.mjs.
 //
 //   node scripts/posters.mjs --snapshot _site/data/showtimes.v4.json --out _site/posters \
 //     [--reuse https://edwardywy.github.io/52frames/posters/]
 //
-// Needs sharp (not a project dependency; the workflow installs it).
+// Needs sharp (`npm ci`; only the deploy uses it).
 // --reuse takes copies already published, so each poster is fetched from the chains only once. Copies
 // are named after the poster's address: if a chain swaps the picture but keeps the address, run the
 // workflow by hand, which makes them all again.
@@ -22,21 +23,27 @@ import { mapLimit } from "../site/js/aggregator.js";
 import { MOVIE_FIELDS, SNAPSHOT_VERSION } from "../site/js/snapshot.js";
 
 const WIDTHS = { poster_url: 500, poster_small_url: 240 }; // movie view and sharp phones; small cards
-const QUALITY = 78;
+const FORMATS = ["webp", "avif"];
+// AVIF 50 looks the same as WebP 78 (within 0.5 dB on a sample of posters).
+const ENCODE = { webp: { quality: 78, effort: 6 }, avif: { quality: 50, effort: 4 } };
+const MAX_BYTES = 15e6; // the chains' largest posters are ~1 MB
+const MAX_PIXELS = 40e6;
 const USER_AGENT = "Mozilla/5.0 (compatible; 52frames-showtimes/1.0; +https://edwardywy.github.io/52frames/)";
 
 /** A copy's file name. The width in it is what the page puts in srcset (posterCandidates). */
-export const posterFile = (url, width) => `${createHash("sha256").update(url).digest("hex").slice(0, 16)}-${width}w.webp`;
+export const posterFile = (url, width, format = "webp") => `${createHash("sha256").update(url).digest("hex").slice(0, 16)}-${width}w.${format}`;
 
 async function get(url, fetchImpl) {
   const res = await fetchImpl(url, { headers: { "user-agent": USER_AGENT }, signal: AbortSignal.timeout(30000) });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return Buffer.from(await res.arrayBuffer());
+  const bytes = Buffer.from(await res.arrayBuffer());
+  if (bytes.length > MAX_BYTES) throw new Error(`too big (${bytes.length} bytes)`);
+  return bytes;
 }
 
 /**
  * Point a version 4 snapshot's movies at small copies, passing each file to `save(name, bytes)`.
- * `resize(bytes, width)` makes one copy. Returns how many posters were reused, made and failed.
+ * `resize(bytes, width, format)` makes one copy. Returns how many posters were reused, made and failed.
  */
 export async function shrinkPosters(snap, { resize, save, reuse = "", fetch: fetchImpl = globalThis.fetch, log = console.log }) {
   if (snap?.version !== SNAPSHOT_VERSION) throw new Error("not a version 4 snapshot");
@@ -47,8 +54,10 @@ export async function shrinkPosters(snap, { resize, save, reuse = "", fetch: fet
   const counts = { reused: 0, made: 0, failed: 0 };
   const done = new Set();
 
+  const wanted = Object.values(WIDTHS).flatMap((width) => FORMATS.map((format) => ({ width, format })));
+
   await mapLimit(urls, 4, async (url) => {
-    const names = Object.values(WIDTHS).map((width) => posterFile(url, width));
+    const names = wanted.map(({ width, format }) => posterFile(url, width, format));
     if (reuse) {
       try {
         const copies = await Promise.all(names.map((name) => get(new URL(name, reuse).href, fetchImpl)));
@@ -62,7 +71,7 @@ export async function shrinkPosters(snap, { resize, save, reuse = "", fetch: fet
     }
     try {
       const original = await get(url, fetchImpl);
-      const copies = await Promise.all(Object.values(WIDTHS).map((width) => resize(original, width)));
+      const copies = await Promise.all(wanted.map(({ width, format }) => resize(original, width, format)));
       copies.forEach((bytes, i) => save(names[i], bytes));
       done.add(url);
       counts.made++;
@@ -91,7 +100,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
   let bytes = 0;
   const counts = await shrinkPosters(snap, {
     reuse: args.reuse,
-    resize: (original, width) => sharp(original).resize({ width }).webp({ quality: QUALITY, effort: 6 }).toBuffer(),
+    resize: (original, width, format) => sharp(original, { limitInputPixels: MAX_PIXELS }).resize({ width })[format](ENCODE[format]).toBuffer(),
     save: (name, data) => {
       bytes += data.length;
       writeFileSync(join(args.out, name), data);

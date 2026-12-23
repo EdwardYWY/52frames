@@ -2,8 +2,13 @@
   "name": "cinema-showtimes-site",
   "private": true,
   "type": "module",
-  "description": "Browser-only GSC + TGV showtimes page (site/). No dependencies, no build step.",
+  "description": "Browser-only GSC + TGV showtimes page (site/). It has no dependencies; the ones below only build and check the published copy.",
   "scripts": {
-    "test": "node --test \"tests/js/*.test.mjs\""
+    "test": "node --test \"tests/js/*.test.mjs\"",
+    "build": "node scripts/build.mjs --out _site"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "sharp": "0.35.6"
   }
 }

@@ -133,6 +133,27 @@ export function todayMyt(now = new Date()) {
   return addDays(new Date(now.getTime() + 8 * 3600 * 1000).toISOString().slice(0, 10), 0);
 }
 
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/**
+ * The parts of an ISO date as British English writes them: { weekday: "Thu", day: 29, month: "Oct", year, long }.
+ * Written out rather than asked of Intl, whose first use costs a phone ~60 ms of the first load.
+ */
+export function dateNames(isoDate) {
+  const d = new Date(`${isoDate}T00:00:00Z`);
+  const weekday = WEEKDAYS[d.getUTCDay()];
+  const month = MONTHS[d.getUTCMonth()];
+  const day = d.getUTCDate();
+  return {
+    weekday: weekday.slice(0, 3),
+    day,
+    month: month === "September" ? "Sept" : month.slice(0, 3),
+    year: d.getUTCFullYear(),
+    long: `${weekday} ${day} ${month}`,
+  };
+}
+
 export function addDays(isoDate, days) {
   const d = new Date(`${isoDate}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + days);

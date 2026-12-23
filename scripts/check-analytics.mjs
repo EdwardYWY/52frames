@@ -1,11 +1,14 @@
 #!/usr/bin/env node
 // Browser regression checks with deterministic provider fixtures; no real analytics is sent.
 // Requires Playwright + Chromium, installed separately (not a website dependency).
-// node scripts/check-analytics.mjs [--site /path/to/baseline/site]
+// node scripts/check-analytics.mjs [--built]                       site/, or the _site made by `npm run build`
+// node scripts/check-analytics.mjs --site /path/to/baseline/site   a version without analytics
+// Anything the page's own security policy blocks counts as an error.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve, extname } from "node:path";
 import { createRequire } from "node:module";
+import { mapLimit } from "../site/js/aggregator.js";
 import { movieGroupKey } from "../site/js/models.js";
 import { encodeSnapshot } from "../site/js/snapshot.js";
 import { parseGscCinemas, parseGscShowtimes, parseTgvCinemas, parseTgvShowtimes } from "../site/js/providers.js";
@@ -13,7 +16,7 @@ import { parseXml } from "./xml.mjs";
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
 const baseline = process.argv.includes("--site");
-const site = resolve(baseline ? process.argv[process.argv.indexOf("--site") + 1] : "site");
+const site = resolve(baseline ? process.argv[process.argv.indexOf("--site") + 1] : process.argv.includes("--built") ? "_site" : "site");
 const fixture = (name) => readFileSync(new URL(`../tests/fixtures/${name}`, import.meta.url), "utf8").replace(/^\uFEFF/, "");
 const gscCinemas = parseGscCinemas(JSON.parse(fixture("gsc_locations.json")));
 const tgvCinemas = parseTgvCinemas(JSON.parse(fixture("tgv_states.json")));
@@ -30,7 +33,8 @@ const origin = "https://edwardywy.github.io";
 const mime = { ".html":"text/html", ".js":"text/javascript", ".css":"text/css", ".svg":"image/svg+xml", ".woff2":"font/woff2" };
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined, args: ["--disable-dev-shm-usage", "--disable-gpu"] });
 try {
-  for (const mobile of [false, true]) for (const blocked of (baseline ? [false, true] : [false, true, "module", "delayed"])) {
+  const scenarios = [false, true].flatMap((mobile) => (baseline ? [false, true] : [false, true, "module", "delayed"]).map((blocked) => ({ mobile, blocked })));
+  await mapLimit(scenarios, 3, async ({ mobile, blocked }) => {
     const context = await browser.newContext({ viewport: mobile ? {width:390,height:844} : {width:1280,height:900}, isMobile:mobile, hasTouch:mobile,
       geolocation:{latitude:3.14,longitude:101.69}, permissions:["geolocation"] });
     const page = await context.newPage();
@@ -39,6 +43,7 @@ try {
     await page.clock.install({ time: new Date("2026-10-15T04:00:00Z") });
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
+    page.on("console", (m) => { if (/Content Security Policy/i.test(m.text())) errors.push(m.text()); });
     let delayAnalytics = blocked === "delayed";
     let releaseAnalytics;
     let moduleRequested;
@@ -83,12 +88,12 @@ try {
       await moduleRequest;
       await page.locator("#m-schedule .trow").first().waitFor();
       assert.equal(await page.evaluate(() => window.dataLayer), undefined);
-      await page.locator("#m-after").selectOption("18:00", {force:true});
+      await page.locator("#m-hall").selectOption({index:1}, {force:true});
       releaseAnalytics();
       await page.waitForFunction(() => window.dataLayer?.some(a => a[0] === "event" && a[1] === "movie_open"));
       const initialEvents = await page.evaluate(() => window.dataLayer.filter(a => a[0] === "event").map(a => [...a]));
       assert.equal(initialEvents.filter(a => a[1] === "movie_open").length, 1);
-      assert.ok(initialEvents.some(a => a[1] === "filter_change" && a[2].control === "m-after"));
+      assert.ok(initialEvents.some(a => a[1] === "filter_change" && a[2].control === "m-hall"));
       await page.keyboard.press("Escape");
       await page.locator("#sheet").waitFor({state:"hidden"});
     }
@@ -126,9 +131,13 @@ try {
     await select("region","Southern");
     assert.equal(await count(),0);
     await select("region","");
-    await page.locator("label.toggle.tgv").click();
+    // The chain pills sit at the top of the cinema dropdown.
+    const cinemaMenu = page.locator("#cinema").locator("..").locator(".cselect-button");
+    await cinemaMenu.click();
+    await page.locator("#chains .toggle.tgv").click();
     await page.waitForFunction(()=>document.querySelectorAll("#grid a.card").length===2);
-    await page.locator("label.toggle.tgv").click();
+    await page.locator("#chains .toggle.tgv").click();
+    await page.keyboard.press("Escape");
     await select("sort","title");
     // Exercise the real styled dropdown, then return to all cinemas.
     await page.locator("#region").locator("..").locator(".cselect-button").click();
@@ -149,9 +158,11 @@ try {
     assert.ok(await page.locator("#m-dates input").count()>=2);
     await page.locator('#m-dates input[value="2026-10-16"]').check({force:true});
     await page.locator('#m-dates input[value="2026-10-15"]').check({force:true});
-    await select("m-after","18:00");
-    assert.ok(await page.locator("#m-schedule .trow").count()<3);
-    await select("m-after","");
+    const allRows = await page.locator("#m-schedule .trow").count();
+    await page.locator("#m-hall").selectOption({index:1}, {force:true});
+    assert.ok(await page.locator("#m-schedule .trow").count() < allRows, "a hall type narrows the schedule");
+    await select("m-hall",[]);
+    assert.equal(await page.locator("#m-schedule .trow").count(), allRows);
     await page.locator('input[name=group][value=cinema]').check({force:true});
     await page.locator("#m-schedule .venue").first().waitFor();
     await select("m-sort","name");
@@ -170,10 +181,10 @@ try {
         await page.waitForTimeout(1600);
         await target.dispatchEvent("pointerup",{pointerType:"touch"});
       } else { await target.hover(); await page.waitForTimeout(1600); }
-      await page.locator(".seatmap").waitFor({state:"visible"});
+      await page.locator("#sheet .seatmap").waitFor({state:"visible"});
       if (expectFailure) await page.getByText(/Couldn't load seats:/).waitFor();
       else {
-        await page.locator(".seatmap .seat-grid").waitFor();
+        await page.locator("#sheet .seatmap .seat-grid").waitFor();
         await page.waitForFunction(()=>document.querySelector(".seat-prices")?.textContent.includes("RM"));
       }
       // The post-hold touch click must not trigger booking.
@@ -183,7 +194,7 @@ try {
         assert.equal(allowed, false, "touch hold must cancel the following click");
         assert.equal(bookRequests.length,before);
       }
-      await page.locator(".seatmap-close").click();
+      await page.locator("#sheet .seatmap-close").click();
       if (!mobile) await page.mouse.move(0,0);
     };
     await preview();
@@ -244,16 +255,16 @@ try {
     }
     if (!baseline && blocked === true) assert.equal(await page.evaluate(()=>window.dataLayer.length),0);
     if (!baseline && blocked === "module") assert.equal(await page.evaluate(()=>window.dataLayer),undefined);
-    // Saved stars and location preferences survive a reload.
+    // Saved stars survive a reload; the location doesn't (it's never stored).
     await page.locator("#open-stars").click();
     await page.locator("#stars-all .star").first().click();
     await page.keyboard.press("Escape");
     await page.reload();
     await page.waitForFunction(()=>document.querySelectorAll("#grid a.card").length>=2);
     assert.equal(await page.locator("#star-count").textContent(),"1");
-    await page.waitForFunction(()=>document.querySelector("#locate").getAttribute("aria-pressed")==="true");
+    assert.equal(await page.locator("#locate").getAttribute("aria-pressed"),"false");
     assert.deepEqual(errors,[]);
     console.log(`PASS ${baseline?"baseline":"analytics"} ${mobile?"mobile":"desktop"} tag=${blocked==="module"?"module-blocked":blocked==="delayed"?"module-delayed":blocked?"blocked":"mocked"}: search, filters, dates, grouping, stars, location, GSC/TGV seats/prices, failure, booking, dialogs; no page errors`);
     await context.close();
-  }
+  });
 } finally { await browser.close(); }

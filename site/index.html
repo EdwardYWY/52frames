@@ -2,6 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<!-- What this page may load and connect to; everything else is blocked, inline scripts included. The hash is
+     the inline script's below (npm test says when it's out of date). Posters come from the chains' own
+     servers when there's no copy, and those addresses change, hence any https image. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-UuN5eZ+UbeDbE7ytskJAH4yq8kNHpaROJopYuf/JxeQ=' https://www.googletagmanager.com; style-src 'self'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://epaymentapi.gsc.com.my https://api.tgv.com.my https://www.googletagmanager.com https://*.google-analytics.com https://*.analytics.google.com; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
 <meta name="description" content="GSC and TGV showtimes across Malaysia, on one page.">
@@ -17,17 +21,8 @@
     document.documentElement.dataset.theme = saved === "light" ? "light" : "dark";
   })();
 </script>
-<link rel="stylesheet" href="css/style.css?v=41">
-<link rel="modulepreload" href="js/models.js?v=41">
-<link rel="modulepreload" href="js/aggregator.js?v=41">
-<link rel="modulepreload" href="js/snapshot.js?v=41">
-<link rel="modulepreload" href="js/places.js?v=32">
-<link rel="modulepreload" href="js/providers.js?v=41">
-<link rel="modulepreload" href="js/select.js?v=32">
-<link rel="modulepreload" href="js/browse.js?v=41">
-<link rel="modulepreload" href="js/halls.js?v=32">
-<link rel="modulepreload" href="js/seatmap.js?v=32">
-<script type="module" src="js/app.js?v=41"></script>
+<link rel="stylesheet" href="css/style.css">
+<script type="module" src="js/app.js"></script>
 </head>
 <body>
 <a class="skip-link" href="#grid" id="skip-main">Skip to movies</a>

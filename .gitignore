@@ -8,4 +8,5 @@ venv/
 # Built by scripts/snapshot.mjs in the Pages workflow
 site/data/
 _site/
+node_modules/
 .tmp/
