@@ -27,6 +27,7 @@ CONTENT_TYPES = {
     ".ico": "image/x-icon",
 }
 CACHE_TTL_SECONDS = 10 * 60
+CACHE_MAX_ENTRIES = 64  # each holds a day of showtimes; any search text makes a new one
 
 _cache: dict[tuple, tuple[float, Result]] = {}
 _cache_lock = threading.Lock()
@@ -41,7 +42,10 @@ def cached_collect(day: date, chains=None, region=None, cinema=None) -> Result:
             return hit[1]
     result = collect_showtimes(day, chains, region, cinema)
     with _cache_lock:
+        _cache.pop(key, None)  # so the newest is always last
         _cache[key] = (time.monotonic(), result)
+        while len(_cache) > CACHE_MAX_ENTRIES:
+            del _cache[next(iter(_cache))]
     return result
 
 
@@ -69,12 +73,17 @@ def handle_api(path: str, params: dict[str, list[str]], collect=cached_collect) 
             day = date.fromisoformat(raw_date) if raw_date else today_myt()
         except ValueError:
             return 400, {"error": f"invalid date {raw_date!r}, expected YYYY-MM-DD"}
+        after = _first(params, "after")
+        try:
+            filter_showtimes([], after=after)
+        except ValueError:
+            return 400, {"error": f"invalid after {after!r}, expected HH:MM"}
         result = collect(day, chains=chains, region=region, cinema=cinema)
         shows = filter_showtimes(
             result.showtimes,
             chains=chains,
             movie=_first(params, "movie"),
-            after=_first(params, "after"),
+            after=after,
         )
         return 200, {
             "date": day.isoformat(),
@@ -90,6 +99,8 @@ def resolve_static(url_path: str, site_dir: Path = SITE_DIR) -> Path | None:
     if not (site_dir / "index.html").is_file():
         return STATIC_DIR / "index.html" if url_path in ("/", "/index.html") else None
     relative = unquote(url_path).lstrip("/") or "index.html"
+    if "\0" in relative:
+        return None
     root = site_dir.resolve()
     target = (root / relative).resolve()
     if target.is_dir():
@@ -106,6 +117,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
         self.end_headers()
         self.wfile.write(body)
 

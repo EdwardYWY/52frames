@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import unittest
 from datetime import date, datetime
+from unittest import mock
 
 from cinema_showtimes import cli, web
 from cinema_showtimes.aggregator import Result
@@ -102,6 +103,23 @@ class WebApiTest(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertIn("error", body)
 
+    def test_bad_after_is_a_400_before_anything_is_fetched(self):
+        status, body = web.handle_api("/api/showtimes", {"after": ["7pm"]}, collect=None)
+        self.assertEqual(status, 400)
+        self.assertIn("error", body)
+
+    def test_cache_stays_small_and_keeps_the_newest(self):
+        with (
+            mock.patch.object(web, "collect_showtimes", side_effect=lambda *a: Result()) as collect,
+            mock.patch.dict(web._cache, clear=True),
+        ):
+            for i in range(web.CACHE_MAX_ENTRIES + 5):
+                web.cached_collect(date(2026, 10, 15), cinema=f"search {i}")
+            self.assertEqual(len(web._cache), web.CACHE_MAX_ENTRIES)
+            calls = collect.call_count
+            web.cached_collect(date(2026, 10, 15), cinema=f"search {i}")
+            self.assertEqual(collect.call_count, calls)
+
     def test_unknown_path_is_a_404(self):
         status, _ = web.handle_api("/api/nothing", {}, collect=None)
         self.assertEqual(status, 404)
@@ -116,6 +134,7 @@ class StaticFilesTest(unittest.TestCase):
         self.assertIsNone(web.resolve_static("/../README.md"))
         self.assertIsNone(web.resolve_static("/%2e%2e/cinema_showtimes/web.py"))
         self.assertIsNone(web.resolve_static("/missing.js"))
+        self.assertIsNone(web.resolve_static("/%00"))
 
     def test_falls_back_to_the_packaged_page(self):
         missing = web.SITE_DIR / "does-not-exist"

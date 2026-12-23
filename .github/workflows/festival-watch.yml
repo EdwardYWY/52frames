@@ -18,6 +18,7 @@ on:
         type: boolean
         default: false
 
+# Actions are pinned to exact commits (this job holds the alert secrets); .github/dependabot.yml proposes updates.
 permissions:
   contents: read
   issues: write
@@ -31,12 +32,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
       # What was already alerted lives in the Actions cache, so each thing is alerted once.
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: festival-state.json
           key: festival-watch-${{ github.run_id }}
@@ -46,13 +49,14 @@ jobs:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           CALLMEBOT_TELEGRAM_USER: ${{ secrets.CALLMEBOT_TELEGRAM_USER }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TEST_ALERT: ${{ inputs.test_alert }}
         run: |
-          if [ "${{ inputs.test_alert }}" = "true" ]; then
+          if [ "$TEST_ALERT" = "true" ]; then
             python3 -m cinema_showtimes.festival_watch --test-alert
           else
             python3 -m cinema_showtimes.festival_watch --state festival-state.json
           fi
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         if: always() && hashFiles('festival-state.json') != ''
         with:
           path: festival-state.json
