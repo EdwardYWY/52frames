@@ -62,9 +62,17 @@ longer than one region (about 10 s for Klang Valley).
 
 ## Website (GitHub Pages)
 
-<https://edwardywy.github.io/52frames/> is a static page in [`site/`](site/): plain ES modules, no
-build step, no dependencies. `site/` runs as is; the deploy only minifies its copy (esbuild, one
-file at a time) to cut the download by about a third.
+<https://edwardywy.github.io/52frames/> is a static page in [`site/`](site/): plain ES modules with
+no runtime dependencies. `site/` runs as is, so there is nothing to build while working on it. The
+deploy publishes a smaller copy, made by `scripts/build.mjs`: the startup JavaScript in one file, the
+parts most visits don't need at once (seat maps, live fallback, analytics) in files of their own, and
+a hash of each file's contents in its address, so there are no version numbers to bump by hand. To
+make that copy yourself, in `_site/`:
+
+```bash
+npm ci --ignore-scripts
+npm run build
+```
 
 - **Movies**: a poster grid across all published booking dates, including advance sales.
   A date strip (All by default) shows only what's on a chosen day.
@@ -100,9 +108,9 @@ file at a time) to cut the download by about a third.
   sentence-case labels, 7:1 text contrast in both themes (4.5:1 for started and sold-out times), and no motion when the device asks for
   reduced motion.
   No contour generation or animation runs in the browser.
-- **Posters** come from both chains. The deploy makes small WebP copies of them (500 and 240 px wide,
-  `scripts/posters.mjs`), because GSC serves PNGs of up to 1 MB each; the browser picks the size the
-  screen needs. Copies already published are reused, so each poster is fetched from its chain once. A
+- **Posters** come from both chains. The deploy makes small AVIF and WebP copies of them (500 and 240 px
+  wide, `scripts/posters.mjs`), because GSC serves PNGs of up to 1 MB each; the browser picks the size
+  the screen needs, and WebP only if it can't show AVIF. Copies already published are reused, so each poster is fetched from its chain once. A
   poster that can't be copied, and the live fallback, use the chain's own address.
 - **Cinema names** use GSC's "Town - Mall" style for both chains: TGV's "TGV 1 Utama" shows as
   "Petaling Jaya - 1 Utama" (table `TGV_NAMES` in `site/js/places.js`, mirrored in
@@ -177,15 +185,18 @@ site/
   js/models.js      normalizeTitle, showtime shape, distance (port of models.py)
   js/places.js      TGV cinema coordinates
   js/snapshot.js    the shared snapshot: pack / unpack / load
-scripts/
-  snapshot.mjs      builds data/showtimes.v4.json, and v3 data/showtimes.json for old pages (Pages workflow)
-  xml.mjs           tiny XML reader for Node (the snapshot script and tests)
-  bench-movie-view.mjs  times opening a movie, switching dates and closing it in Chromium
   js/providers.js   GSC + TGV fetch and parse (port of gsc.py / tgv.py); no DOM access
   js/aggregator.js  concurrency limit, sessionStorage cache, filter, group (port of aggregator.py)
   js/app.js         page code: grid, search, movie view, stars, location
   js/seatmap.js     hold a showtime for 1.5 s to see its live seat map
   js/select.js      styled dropdowns over real <select>s (keyboard, screen readers, bottom sheet on phones)
+scripts/
+  build.mjs         makes the published copy of site/ in _site/ (bundles, minifies, adds content hashes)
+  posters.mjs       small AVIF and WebP copies of the chains' posters
+  check-analytics.mjs   clicks through the page in Chromium (see Website analytics)
+  snapshot.mjs      builds data/showtimes.v4.json, and v3 data/showtimes.json for old pages (Pages workflow)
+  xml.mjs           tiny XML reader for Node (the snapshot script and tests)
+  bench-movie-view.mjs  times opening a movie, switching dates and closing it in Chromium
 ```
 
 `.github/workflows/pages.yml` runs the Python and JavaScript tests on every push and pull request,
@@ -194,6 +205,19 @@ skips scheduled runs). A scheduled run fetches a new snapshot only when the publ
 5 hours old, so the chains see about one refresh every 6 hours. To refresh it by hand:
 Actions → "Deploy site to GitHub Pages" → Run workflow. In the repository settings, **Settings → Pages →
 Source** must be **GitHub Actions**.
+
+### Security
+
+- **Content policy.** `site/index.html` starts with a Content-Security-Policy, so the browser runs only
+  the site's own scripts and Google's tag, and sends data only to GSC, TGV and Google Analytics. A new
+  outside address must be added there (`connect-src` for data, `script-src` for scripts) or the browser
+  blocks it. The one inline script is allowed by its hash: `scripts/build.mjs` works out the published
+  one, and `tests/js/build.test.mjs` fails, showing the right value, if you edit the script and leave the
+  old hash in `site/index.html`. Inline `style="…"` attributes and `onclick="…"` are blocked too.
+- **Workflows.** Only the `deploy` job can publish; tests, npm packages and downloaded posters run in jobs
+  with read-only access. Actions are pinned to exact commits and npm packages to `package-lock.json`,
+  and packages can't run install scripts. Dependabot proposes updates once a month.
+- GitHub Pages can't send response headers, so another site could still show this page in a frame.
 
 ## Local web page
 
@@ -350,7 +374,8 @@ network requests. Local tests validate queued commands and mocked tag loading wi
 visitor data; they do not prove that the property is receiving production events. To disable analytics,
 remove the optional `startAnalytics` block in `site/js/app.js`. Replace the startup tracking queue with a no-op when removing that block.
 
-Browser regression checks use Playwright installed separately: `node scripts/check-analytics.mjs`.
+Browser regression checks use Playwright installed separately: `node scripts/check-analytics.mjs`,
+or with `--built` to check the published copy in `_site/`. They also fail if the content policy blocks anything.
 Set `CHROMIUM_PATH` if using an existing Chromium executable. The checks mock Google and provider
 responses, run desktop/mobile scenarios with tracking available, blocked or delayed, and do not send real events.
 Mobile booking checks use real touch taps; long holds dispatch touch-pointer events to exercise suppression.

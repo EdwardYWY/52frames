@@ -2,7 +2,7 @@
 // Ports cinema_showtimes/aggregator.py, plus a sessionStorage cache for the browser.
 
 export const CONCURRENCY = 6;
-import { movieGroupKey, normalizeLanguage, untaggedTitle } from './models.js?v=41';
+import { movieGroupKey, normalizeLanguage, untaggedTitle } from './models.js';
 export const CACHE_TTL_MS = 10 * 60 * 1000;
 // Bump when the cached shape of a showtime changes.
 const CACHE_PREFIX = "showtimes:v3:";
@@ -73,6 +73,15 @@ export function posterCandidates(shows) {
     add(s.poster_small_url, small || 150);
   }
   return [...seen].map(([url, width]) => ({ url, width })).sort((a, b) => b.width - a.width);
+}
+
+/**
+ * The same candidates as AVIF, for a <source>: the deploy makes an AVIF next to each of its WebP copies,
+ * about 40% smaller. "" when any of them is a chain's own file, which has no AVIF.
+ */
+export function avifSrcset(candidates) {
+  if (!candidates.length || !candidates.every((c) => OWN_POSTER.test(c.url))) return "";
+  return candidates.map((c) => `${c.url.replace(/webp$/, "avif")} ${c.width}w`).join(", ");
 }
 
 // GSC's posters are PNGs (about 1 MB at 500 px, 230 KB at 232 px); TGV's 436 px JPEG is about 50 KB.

@@ -2,15 +2,13 @@
 // sheet with its schedule, and a panel to manage starred cinemas. Fetching and parsing live in providers.js; grouping and caching in
 // aggregator.js.
 
-import { collectShowtimes, createCache, filterShowtimes, lightPosters, summarizeMovies, uniqueShows } from "./aggregator.js?v=41";
-import { REGIONS, movieGroupKey, distanceKm, todayMyt } from "./models.js?v=41";
-import { GSC_PREMIUM_HALL_GROUPS, TGV_LOCATIONS, TGV_NAMES } from "./places.js?v=32";
-import { createProviders, domParseXml } from "./providers.js?v=41";
-import { enhanceSelect } from "./select.js?v=32";
-import { createMovieSearch, isConcert, screeningLabel, overnightLabel } from "./browse.js?v=41";
-import { loadSnapshot } from "./snapshot.js?v=41";
-import { hallLabel, hallTypes, sortHallTypes } from "./halls.js?v=32";
-import { enableSeatPreview } from "./seatmap.js?v=32";
+import { avifSrcset, collectShowtimes, createCache, filterShowtimes, lightPosters, summarizeMovies, uniqueShows } from "./aggregator.js";
+import { REGIONS, dateNames, movieGroupKey, distanceKm, todayMyt } from "./models.js";
+import { GSC_PREMIUM_HALL_GROUPS, TGV_LOCATIONS, TGV_NAMES } from "./places.js";
+import { enhanceSelect } from "./select.js";
+import { createMovieSearch, isConcert, screeningLabel, overnightLabel } from "./browse.js";
+import { loadSnapshot } from "./snapshot.js";
+import { hallLabel, hallTypes, sortHallTypes } from "./halls.js";
 // Keep early interactions while the optional module loads, without delaying the app.
 let pendingAnalytics = [];
 let track = (...event) => {
@@ -18,7 +16,16 @@ let track = (...event) => {
 };
 
 const $ = (id) => document.getElementById(id);
-const providers = createProviders();
+/**
+ * GSC's and TGV's own APIs, downloaded when first needed: the snapshot covers most visits, so only seat
+ * maps and the live fallback use them. A failed download is tried again next time.
+ */
+let providersPromise = null;
+const loadProviders = () =>
+  (providersPromise ??= import("./providers.js").then((m) => m.createProviders()).catch((err) => {
+    providersPromise = null;
+    throw err;
+  }));
 const STARRED = "*starred"; // cinema <select> value for "starred cinemas only"
 
 function storage(kind) {
@@ -96,6 +103,7 @@ const hhmm = (start) => start.slice(11, 16);
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const venueKey = (s) => `${s.chain}|${s.cinema_name}`;
 const splitKey = (key) => [key.slice(0, key.indexOf("|")), key.slice(key.indexOf("|") + 1)];
+const isKey = (key) => /^(GSC|TGV)\|./.test(key);
 const isStarred = (key) => state.starred.has(key);
 
 // The main page's shows and the snapshot hold every day (~20k shows) and are looked up by movie
@@ -209,7 +217,9 @@ const OLD_TGV_IDS = {
 
 function readStars() {
   const stars = new Map();
-  for (const [key, info] of Object.entries(readLocal("showtimes:starred", {}))) {
+  // Every page on this github.io address shares its storage, so what's there may not be ours.
+  for (const [key, info] of Object.entries(readLocal("showtimes:starred", {}) ?? {})) {
+    if (!isKey(key) || !info || typeof info !== "object") continue;
     const [chain, name] = splitKey(key);
     const renamed = chain === "TGV" && TGV_NAMES[OLD_TGV_IDS[name]];
     if (renamed) stars.set(`TGV|${renamed}`, { ...info, name: renamed });
@@ -259,27 +269,12 @@ function runtime(mins) {
   return mins >= 60 ? `${Math.floor(mins / 60)}h ${pad2(mins % 60)}m` : `${mins}m`;
 }
 
-// Formatting dates is slow (Intl), and the date strip asks for the same few dozen on every render.
+// The date strip asks for the same few dozen dates on every render.
 const datePartsCache = new Map();
 function dateParts(iso) {
   let parts = datePartsCache.get(iso);
-  if (!parts) datePartsCache.set(iso, (parts = formatDateParts(iso)));
+  if (!parts) datePartsCache.set(iso, (parts = dateNames(iso)));
   return parts;
-}
-
-const dateFormatter = options => new Intl.DateTimeFormat("en-GB", { ...options, timeZone: "UTC" });
-const weekdayFormat = dateFormatter({ weekday: "short" });
-const monthFormat = dateFormatter({ month: "short" });
-const longFormat = dateFormatter({ weekday: "long", day: "numeric", month: "long" });
-
-function formatDateParts(iso) {
-  const d = new Date(`${iso}T00:00:00Z`);
-  return {
-    weekday: weekdayFormat.format(d),
-    day: d.getUTCDate(),
-    month: monthFormat.format(d),
-    long: longFormat.format(d),
-  };
 }
 
 // The chain and grouping inputs are fixed in index.html: find them once. A ":checked" query searches
@@ -402,8 +397,11 @@ function starButton(key, region) {
   );
 }
 
-/** Every cinema of both chains (cached lists), for the starred-cinemas panel. */
+/** Every cinema of both chains, for the starred-cinemas panel: the snapshot's, else the chains' (cached) lists. */
 async function allCinemas() {
+  const snap = await snapshotOnce();
+  if (snap) return snap.cinemas;
+  const providers = await loadProviders().catch(() => ({}));
   const lists = await Promise.all(
     Object.keys(providers).map(async (chain) => {
       const key = `cinemas:${chain}`; // same cache key as collectShowtimes
@@ -497,8 +495,9 @@ function renderStars() {
 function posterImage(candidates, sizes, alt) {
   if (!candidates.length) return null;
   const img = el("img", { alt, loading: "lazy", decoding: "async", referrerpolicy: "no-referrer", sizes });
+  const picture = el("picture", {}, el("source", { type: "image/avif", sizes }), img);
   setPoster(img, candidates);
-  return img;
+  return picture;
 }
 
 /** Every chain's poster in srcset; the browser picks the sharpest it needs. */
@@ -507,7 +506,13 @@ function setPoster(img, candidates) {
   if (img.dataset.sig === sig) return;
   img.dataset.sig = sig;
   const remaining = [...candidates];
+  const source = img.previousElementSibling; // the AVIF copies; without a srcset the browser skips it
+  const avif = avifSrcset(candidates);
+  if (avif) source.setAttribute("srcset", avif);
+  else source.removeAttribute("srcset");
   img.onerror = () => {
+    // A broken AVIF: without it the browser takes the img's own srcset.
+    if (source.hasAttribute("srcset")) return source.removeAttribute("srcset");
     // A broken poster: drop srcset and walk down the list, then show the title instead.
     img.removeAttribute("srcset");
     remaining.shift();
@@ -525,8 +530,8 @@ const smallPosters = (summary) => lightPosters(summary.posters, matchMedia("(min
 
 function posterFrame(summary, sizes, posters = summary.posters) {
   const frame = el("div", { class: "poster" }, el("span", { class: "poster-fallback", "aria-hidden": "true" }, summary.title));
-  const img = posterImage(posters, sizes, `${summary.title} poster`);
-  if (img) frame.prepend(img);
+  const picture = posterImage(posters, sizes, `${summary.title} poster`);
+  if (picture) frame.prepend(picture);
   else frame.classList.add("no-img");
   return frame;
 }
@@ -829,9 +834,9 @@ async function load(view = state.main) {
         view.stale = true;
         render();
       }
-      const { collectCatalogue } = await import("./catalog.js?v=41");
+      const { collectCatalogue } = await import("./catalog.js");
       if (!current()) return;
-      const result = await collectCatalogue({ parseXml: domParseXml, chains, region, signal: controller.signal,
+      const result = await collectCatalogue({ chains, region, signal: controller.signal,
         onProgress: progress => { if (current()) { view.progress = progress; scheduleRender(); } } });
       if (!current()) return;
       view.cinemas = foldCinemas(result.cinemas);
@@ -854,6 +859,8 @@ async function load(view = state.main) {
       finishLoad(view, true);
       return;
     }
+    const providers = await loadProviders();
+    if (!current()) return;
     await collectShowtimes(date, {
       providers,
       chains,
@@ -963,7 +970,7 @@ function progressLabel(view) {
   const { done, total } = view.progress;
   if (view.source) {
     const d = new Date(Date.parse(view.source) + 8 * 3600 * 1000);
-    const when = `${d.getUTCDate()} ${d.toLocaleDateString("en-GB", { month: "short", timeZone: "UTC" })}, ${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
+    const when = `${d.getUTCDate()} ${dateNames(d.toISOString().slice(0, 10)).month}, ${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
     if (!view.loading) return `${view.cinemas.length} cinemas · updated ${when} MYT`;
     // An expired snapshot on screen while the live fetch runs.
     return `Showing times from ${when} MYT · refreshing ${done}/${total || "…"} cinemas`;
@@ -1360,19 +1367,21 @@ function notPublishedText(view) {
 // Showtimes in the schedule -> their show, for the hold-to-see-seats preview (seatmap.js).
 const seatShows = new WeakMap();
 function allowSeatPreview(node, show) {
-  if (!providers[show.chain]?.fetchSeatPlan || !show.cinema_id) return;
+  if (!show.cinema_id) return;
   seatShows.set(node, show);
   node.classList.add("seat-hold");
   node.setAttribute("aria-keyshortcuts", "S"); // S shows the live seat map (seatmap.js)
 }
 
 /** A show's live seats or prices. GSC's premium halls need the cinema's hall group. */
-function fetchSeatData(show, signal, method) {
+async function fetchSeatData(show, signal, method) {
   const cinema = [...state.sheet.cinemas, ...state.main.cinemas, ...(state.snap?.cinemas || [])].find((c) => c.chain === show.chain && c.name === show.cinema_name);
   // A premium hall's show carries its own hall group (foldShows); other shows take their cinema's.
+  const providers = await loadProviders();
   return providers[show.chain][method]({ ...show, hall_group: show.hall_group ?? cinema?.hall_group ?? "" }, signal);
 }
-let seatPreview = null;
+let seatPreview = null; // set once seatmap.js has loaded (init)
+let cinemaSeatPreview = null;
 
 // Runs of non-Latin script in a title, tagged with their language so screen readers switch voice
 // ("V 空枪 (Cantonese / Mandarin)" reads the Chinese in Chinese). Han without kana is taken as Chinese.
@@ -1769,15 +1778,23 @@ function showPage(page, cinemaKey = null) {
   return true;
 }
 
+/** The key in an address like "#/movie/<key>", or null: not that kind, or a mangled link ("#/movie/%"). */
+function keyIn(hash, kind) {
+  try {
+    return hash.startsWith(`#/${kind}/`) ? decodeURIComponent(hash.slice(kind.length + 3)) || null : null;
+  } catch {
+    return null;
+  }
+}
+
 function route() {
   const hash = hashPath();
-  const match = /^#\/movie\/(.+)$/.exec(hash);
-  const key = match ? decodeURIComponent(match[1]) : null;
+  const key = keyIn(hash, "movie");
   // A movie opens over whichever page was showing (the movies grid for a direct link).
   let moved = false;
   if (!key) {
-    const cinema = /^#\/cinema\/(.+)$/.exec(hash);
-    if (cinema) moved = showPage("cinema", decodeURIComponent(cinema[1]));
+    const cinema = keyIn(hash, "cinema");
+    if (cinema && isKey(cinema)) moved = showPage("cinema", cinema);
     else moved = showPage(hash === "#/cinemas" ? "cinemas" : "movies");
   }
   const opening = key && !state.movieKey;
@@ -1989,7 +2006,7 @@ function render() {
 function init() {
   // Analytics (~170 KB with Google's tag) waits for the showtimes, so it doesn't share the connection
   // with them. Events until then are kept in pendingAnalytics.
-  const startAnalytics = () => import("./analytics.js?v=32").then((analytics) => {
+  const startAnalytics = () => import("./analytics.js").then((analytics) => {
     analytics.initAnalytics();
     track = analytics.track;
     const pending = pendingAnalytics;
@@ -2163,8 +2180,11 @@ function init() {
     fetchPlan: (show, signal) => fetchSeatData(show, signal, "fetchSeatPlan"),
     fetchPrices: (show, signal) => fetchSeatData(show, signal, "fetchSeatPrices"),
   };
-  seatPreview = enableSeatPreview($("m-schedule"), seatOptions);
-  const cinemaSeatPreview = enableSeatPreview($("v-movies"), seatOptions);
+  // Downloaded once the page is up, so it doesn't hold up the first view. Without it, times still book.
+  const startSeatPreview = () => import("./seatmap.js").then(({ enableSeatPreview }) => {
+    seatPreview = enableSeatPreview($("m-schedule"), seatOptions);
+    cinemaSeatPreview = enableSeatPreview($("v-movies"), seatOptions);
+  }).catch(() => {});
   // The seat-map capture handler suppresses the click after a touch hold before it gets here.
   const trackBooking = (e) => {
     if (e.type === "auxclick" && e.button !== 1) return;
@@ -2176,7 +2196,7 @@ function init() {
     $(id).addEventListener("click", trackBooking);
     $(id).addEventListener("auxclick", trackBooking);
   }
-  window.addEventListener("hashchange", () => cinemaSeatPreview.close());
+  window.addEventListener("hashchange", () => cinemaSeatPreview?.close());
   $("sheet").addEventListener("click", (e) => {
     if (e.target.closest("[data-close]")) closeSheet();
   });
@@ -2260,7 +2280,10 @@ function init() {
   // An active load renders the grid on completion, including the snapshot data.
   if (!state.main.loading) snapshotOnce().then((snap) => { if (snap) render(); });
   const whenIdle = window.requestIdleCallback ? (fn) => requestIdleCallback(fn, { timeout: 2000 }) : (fn) => setTimeout(fn, 200);
-  snapshotOnce().finally(() => whenIdle(startAnalytics));
+  snapshotOnce().finally(() => whenIdle(() => {
+    startSeatPreview();
+    startAnalytics();
+  }));
 }
 
 init();

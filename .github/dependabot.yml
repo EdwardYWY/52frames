@@ -1,0 +1,18 @@
+# Monthly update proposals for what the workflows run: the pinned actions, and the build tools in
+# package-lock.json. One pull request for each, which runs the tests like any other.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      build-tools:
+        patterns: ["*"]

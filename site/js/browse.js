@@ -1,5 +1,5 @@
-import { movieGroupKey, normalizeLanguage, normalizeTitle } from './models.js?v=41';
-import { summarizeMovies } from './aggregator.js?v=41';
+import { dateNames, movieGroupKey, normalizeLanguage, normalizeTitle } from './models.js';
+import { summarizeMovies } from './aggregator.js';
 
 // Asked once per show (~40k) on every grid build, over a few dozen distinct labels: remember each.
 const concertLabels = new Map();
@@ -10,10 +10,10 @@ const concertLabel = label => {
 };
 export const isConcert = show => (show.genres || []).some(concertLabel) || (show.tags || []).some(concertLabel);
 export const overnightLabel = show => `${show.start.slice(11, 16)}${show.start.slice(0, 10) > show.business_date ? ' +1' : ''}`;
-const screeningDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 export function screeningLabel(date, today) {
   if (date === today) return 'Showing now';
-  return `Next screening: ${screeningDate.format(new Date(`${date}T00:00:00Z`))}`;
+  const { day, month, year } = dateNames(date);
+  return `Next screening: ${day} ${month} ${year}`;
 }
 export function browseMovies(shows, { today, sort = 'shows' }) {
   const movies = summarizeMovies(shows.filter(s => s.business_date >= today));

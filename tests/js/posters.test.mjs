@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { avifSrcset } from "../../site/js/aggregator.js";
 import { posterFile, shrinkPosters } from "../../scripts/posters.mjs";
 import { MOVIE_FIELDS, SNAPSHOT_VERSION } from "../../site/js/snapshot.js";
 
@@ -25,12 +26,26 @@ test("shrinkPosters: points movies at two copies; one that fails or is missing i
   assert.deepEqual(posters(snap.movies[0]), [`posters/${posterFile(A, 500)}`, `posters/${posterFile(A, 240)}`]);
   assert.deepEqual(posters(snap.movies[1]), [B, "b-small"]);
   assert.deepEqual(posters(snap.movies[2]), ["", ""]);
-  assert.deepEqual([...saved.keys()], [posterFile(A, 500), posterFile(A, 240)]);
+  // Every WebP the snapshot names has an AVIF twin: the page takes that for granted (avifSrcset).
+  assert.deepEqual([...saved.keys()], [500, 240].flatMap((w) => [posterFile(A, w), posterFile(A, w, "avif")]));
 });
 
 test("shrinkPosters: published copies are reused without asking the chain", async () => {
   const asked = [];
   const { counts } = await run([movie(A), movie(A)], async (url) => { asked.push(url); return reply(true); }, "https://site.test/posters/");
   assert.deepEqual(counts, { reused: 1, made: 0, failed: 0 });
-  assert.deepEqual(asked, [500, 240].map((w) => `https://site.test/posters/${posterFile(A, w)}`));
+  assert.deepEqual(asked, [500, 240].flatMap((w) => ["webp", "avif"].map((f) => `https://site.test/posters/${posterFile(A, w, f)}`)));
+});
+
+test("shrinkPosters: a poster far bigger than any real one is left alone", async () => {
+  const { snap, counts } = await run([movie(A)], async () => ({ ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(16e6) }));
+  assert.deepEqual(counts, { reused: 0, made: 0, failed: 1 });
+  assert.deepEqual(posters(snap.movies[0]), [A, ""]);
+});
+
+test("avifSrcset: only for the deploy's own copies", () => {
+  const own = [{ url: "posters/0a1b-500w.webp", width: 500 }, { url: "posters/0a1b-240w.webp", width: 240 }];
+  assert.equal(avifSrcset(own), "posters/0a1b-500w.avif 500w, posters/0a1b-240w.avif 240w");
+  assert.equal(avifSrcset([...own, { url: A, width: 500 }]), "");
+  assert.equal(avifSrcset([]), "");
 });

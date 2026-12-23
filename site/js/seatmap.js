@@ -50,7 +50,9 @@ export function seatGrid(plan) {
       el("span", { class: "seat-row" }, row.label),
     ];
   });
-  return el("div", { class: "seat-grid", style: `--cols: ${columns}`, role: "img", "aria-label": `${plan.free} of ${plan.total} seats available` }, rows);
+  const grid = el("div", { class: "seat-grid", role: "img", "aria-label": `${plan.free} of ${plan.total} seats available` }, rows);
+  grid.style.setProperty("--cols", columns); // not a style attribute: the page's security policy blocks those
+  return grid;
 }
 
 /** Match tickets to the seat categories actually in this hall, keeping concessions labelled. */

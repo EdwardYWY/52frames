@@ -1,9 +1,9 @@
 // Discover dates from each chain's movie catalogue, including advance sales.
-import { GSC, createProviders, parseGscShowtimes } from './providers.js?v=41';
-import { mapLimit } from './aggregator.js?v=41';
-import { todayMyt } from './models.js?v=41';
+import { GSC, createProviders, domParseXml, parseGscShowtimes } from './providers.js';
+import { mapLimit } from './aggregator.js';
+import { todayMyt } from './models.js';
 
-export async function collectCatalogue({ fetch: fetchImpl = globalThis.fetch, parseXml, chains = ['GSC', 'TGV'], region = '', signal, concurrency = 4, onProgress = () => {} } = {}) {
+export async function collectCatalogue({ fetch: fetchImpl = globalThis.fetch, parseXml = domParseXml, chains = ['GSC', 'TGV'], region = '', signal, concurrency = 4, onProgress = () => {} } = {}) {
   const providers = createProviders({ fetch: fetchImpl, parseXml });
   const cinemas = [], shows = [], errors = [];
   const today = todayMyt();
