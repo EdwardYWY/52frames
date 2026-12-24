@@ -1,6 +1,9 @@
 name: Festival watch (European Film Festival on TGV)
 
-# Checks TGV and Google News every 10 minutes and alerts when European Film Festival films are
+# Off between festivals: it only runs when started by hand. EUFF26 ended on 13 December 2026.
+# To turn it on for the next festival, follow "Next festival" in README.md.
+#
+# Checks TGV and Google News and alerts when European Film Festival films are
 # listed on TGV, when their tickets go on sale, or when there is festival news.
 # See cinema_showtimes/festival_watch.py. Set up alerts with repository secrets:
 #   NTFY_TOPIC               (required) your ntfy.sh topic name: push notifications to your phone
@@ -8,9 +11,9 @@ name: Festival watch (European Film Festival on TGV)
 # Each alert also opens a GitHub issue in this repository.
 
 on:
-  schedule:
-    # Every 10 minutes. GitHub can delay scheduled runs by a few minutes when busy.
-    - cron: "3-59/10 * * * *"
+  # Next festival: uncomment to check every 10 minutes. GitHub often runs it hours apart.
+  # schedule:
+  #   - cron: "3-59/10 * * * *"
   workflow_dispatch:
     inputs:
       test_alert:

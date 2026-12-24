@@ -268,9 +268,11 @@ tests/           Python tests; tests/js/ has the Node tests for site/js/
 
 ## European Film Festival alerts
 
+**Off for now:** the 2026 festival (EUFF26) ended on 13 December 2026, so the watcher has no schedule
+and only runs when started by hand. See [Next festival](#next-festival) to turn it back on.
+
 [`.github/workflows/festival-watch.yml`](.github/workflows/festival-watch.yml) runs
-`python3 -m cinema_showtimes.festival_watch` every 10 minutes and alerts you once for each of
-these events:
+`python3 -m cinema_showtimes.festival_watch` and alerts you once for each of these events:
 
 - **Films listed:** a film appears in TGV's festival list (`movielist-film-festival`). TGV has
   created this list but it is still empty. The watcher also catches a new festival tab, or a film
@@ -297,6 +299,16 @@ Instagram is not checked because it doesn't let anyone read profiles without log
 Instagram posts, open each account in the Instagram app, tap the bell and turn on posts and
 stories. Scheduled workflows only run from the default branch. GitHub pauses them after 60 days
 without repository activity.
+
+### Next festival
+
+1. In `cinema_showtimes/festival_watch.py`, replace the 2026 films in `FESTIVAL_TITLES` with the new
+   ones, and `EUFF26` in `GOOGLE_NEWS_QUERIES` and the test alert with the new year.
+2. In `.github/workflows/festival-watch.yml`, uncomment the `schedule` lines and merge to `main`.
+3. Send a test alert (step 4 above).
+
+GitHub deletes the watcher's saved state after about a week without runs, so it starts fresh: it
+alerts on any festival films TGV still lists, and skips news already published.
 
 ## Tests
 
