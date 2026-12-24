@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // Build the shared snapshot: GSC and TGV movies across all published booking dates,
-// in one compact file. Run by .github/workflows/pages.yml every 6 hours.
+// in one compact file. Run by .github/workflows/pages.yml about 4 times a day.
 //
 //   node scripts/snapshot.mjs --out _site/data/showtimes.v4.json --legacy-out _site/data/showtimes.json
 //   node scripts/snapshot.mjs --out ... --reuse https://edwardywy.github.io/52frames/data/showtimes.json
-//   node scripts/snapshot.mjs --out ... --reuse <url> --reuse-hours 5 --guard <url>
+//   node scripts/snapshot.mjs --out ... --reuse <url> --reuse-hours 2 --guard <url>
 //
 // --out gets the compact version 4 the page reads; --legacy-out the same shows as version 3, for
 // pages loaded before version 4 (their JavaScript is cached for minutes after a deploy).
