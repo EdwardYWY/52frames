@@ -1,5 +1,5 @@
 // The shared snapshot: a scheduled GitHub Action (scripts/snapshot.mjs) fetches every cinema for
-// all published booking dates, every 6 hours, and publishes one compact file, data/showtimes.v4.json. Browsers
+// all published booking dates, about 4 times a day, and publishes one compact file, data/showtimes.v4.json. Browsers
 // load that single file instead of calling GSC and TGV, so the load on the chains is the same
 // however many people use the site, and switching dates or regions needs no further requests.
 //

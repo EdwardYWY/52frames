@@ -4,10 +4,11 @@ on:
   push:
     branches: [main]
   pull_request:
-  # Try every hour, off the hour: GitHub delays or skips most scheduled runs (often only 1-2 a day
-  # start), so more attempts mean fewer long gaps. A run fetches a new snapshot only when the
-  # published one is over 5 hours old, so the chains still see at most one refresh every ~5 hours;
-  # the other runs just republish in ~20 s. Actions minutes are free on a public repo.
+  # Try every hour, off the hour: GitHub delays or skips most scheduled runs (about 4 a day start,
+  # 3-10 hours apart), so more attempts mean fewer long gaps. A run fetches a new snapshot when the
+  # published one is over 2 hours old: in practice every run that starts, while the chains never see
+  # more than one published refresh every 2 hours if GitHub starts them all. The other runs just
+  # republish in ~20 s. Actions minutes are free on a public repo.
   schedule:
     - cron: "17 * * * *"
   workflow_dispatch:
@@ -77,7 +78,7 @@ jobs:
               --guard https://edwardywy.github.io/52frames/data/showtimes.json
           elif [ "$EVENT" = "schedule" ]; then
             node scripts/snapshot.mjs --out _site/data/showtimes.v4.json --legacy-out _site/data/showtimes.json \
-              --reuse https://edwardywy.github.io/52frames/data/showtimes.json --reuse-hours 5 \
+              --reuse https://edwardywy.github.io/52frames/data/showtimes.json --reuse-hours 2 \
               --guard https://edwardywy.github.io/52frames/data/showtimes.json
           else
             node scripts/snapshot.mjs --out _site/data/showtimes.v4.json --legacy-out _site/data/showtimes.json \

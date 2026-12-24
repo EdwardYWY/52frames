@@ -153,7 +153,7 @@ appear normally. Nothing is fetched until a hold completes, and an open map isn'
 
 How it works:
 
-1. **Shared snapshot (normal case).** About every 6 hours a GitHub Action (`scripts/snapshot.mjs`)
+1. **Shared snapshot (normal case).** About 4 times a day a GitHub Action (`scripts/snapshot.mjs`)
    discovers movies and available booking dates from both chains, including advance sales.
    GSC sessions are fetched per movie/date; TGV movie dates identify cinema/date pairs, fetched
    once each. Four requests run at a time. Genres and tags are retained in snapshot version 3.
@@ -200,9 +200,10 @@ scripts/
 ```
 
 `.github/workflows/pages.yml` runs the Python and JavaScript tests on every push and pull request,
-deploys `site/` to Pages on pushes to `main`, and runs every 3 hours at :17 (GitHub often delays or
-skips scheduled runs). A scheduled run fetches a new snapshot only when the published one is over
-5 hours old, so the chains see about one refresh every 6 hours. To refresh it by hand:
+deploys `site/` to Pages on pushes to `main`, and is scheduled every hour at :17. GitHub delays or
+skips most scheduled runs: about 4 a day start, usually 3–8 hours apart. A scheduled run fetches a new
+snapshot when the published one is over 2 hours old, so nearly every run that starts refreshes it, and
+the chains see at most one published refresh every 2 hours. To refresh it by hand:
 Actions → "Deploy site to GitHub Pages" → Run workflow. In the repository settings, **Settings → Pages →
 Source** must be **GitHub Actions**.
 
