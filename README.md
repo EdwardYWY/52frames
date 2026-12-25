@@ -163,7 +163,9 @@ How it works:
    Failed catalogue refreshes do not replace a good snapshot with incomplete data. Neither does a
    refresh in which a chain has under 60% of the cinemas (with shows) it had before: GSC's cinema
    list has come back nearly empty overnight with no error. The run fails and the published snapshot
-   stays; to publish anyway, run the workflow by hand with *force* ticked.
+   stays; to publish anyway, run the workflow by hand with *force* ticked. The same goes for a chain with under
+   60% of its shows, in all or on a day up to tomorrow. When a few requests fail, the published shows of exactly
+   those are kept; whatever a chain answers replaces the old data. *force* publishes only what the chains answered.
 
    A snapshot older than 13 hours is still shown, with a note saying how old it is.
 

@@ -13,10 +13,12 @@
 // so code changes don't add load on the chains); it fetches only if that copy is missing or older
 // than --reuse-hours (13 by default).
 // --guard compares the new snapshot with the published one and fails, publishing nothing, when a
-// chain lists far fewer cinemas than before (--force 1 publishes anyway).
+// chain lists far fewer cinemas or shows than before. It also keeps the published shows of requests that
+// failed. --force 1 does neither: it publishes what the chains answered.
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { mapLimit, uniqueShows } from "../site/js/aggregator.js";
 import { todayMyt } from "../site/js/models.js";
@@ -121,6 +123,19 @@ async function addGscMovieInfo(days) {
   console.log(`GSC movie pages: ${wanted.length} read for ${titles.length} titles` + (unmatched.length ? `; no page for: ${unmatched.join(", ")}` : ""));
 }
 
+/**
+ * The shows a refresh publishes: what the chains answered, plus the published shows (packed, `before`) of
+ * the requests that failed. Throws when that is far less than before. With `force`, only the answers.
+ */
+export function showsToPublish(result, before, { now, force = false }) {
+  if (force || !before) return uniqueShows(result.showtimes);
+  const kept = decodeSnapshot(before).showtimes.filter((s) => s.start >= now && result.unread(s));
+  const shows = uniqueShows([...result.showtimes, ...kept]);
+  const lost = snapshotRegressions(before, encodeSnapshot([{ date: now.slice(0, 10), cinemas: [], errors: [], showtimes: shows }], ""), now);
+  if (lost.length) throw new Error(`not publishing, the new snapshot lost shows (run the workflow with "force" to publish anyway):\n${lost.join("\n")}`);
+  return shows;
+}
+
 async function build() {
   const result = await collectCatalogue({ fetch: politeFetch, parseXml, concurrency: CONCURRENCY,
     onProgress: ({ done, total }) => { if (done % 50 === 0) console.log(`Catalogue: ${done}/${total}`); } });
@@ -128,13 +143,15 @@ async function build() {
   // couldn't be read at all, or many failed requests, stops the refresh. A handful of failed
   // requests (out of ~1,200) doesn't: holding the whole refresh back for them lets the published
   // snapshot expire, and then every visitor's browser fetches every cinema itself (minutes).
-  // The cinema-count guard below still catches a chain answering with a short list.
+  // showsToPublish keeps what those would have listed, and catches a chain answering with a short list.
   const fatal = result.errors.filter((e) => e.includes("could not load"));
   if (fatal.length || result.errors.length > MAX_REQUEST_ERRORS) throw new Error(result.errors.join('\n'));
   if (result.errors.length) console.log(`publishing despite ${result.errors.length} failed request(s):\n  ${result.errors.join("\n  ")}`);
   // Repeats are dropped here, once, and the file says so: each browser would otherwise spend
   // ~100 ms (on a phone) doing it on every visit.
-  result.showtimes = uniqueShows(result.showtimes);
+  const before = args.guard ? await published(args.guard) : null;
+  const now = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 16); // in Malaysia
+  result.showtimes = showsToPublish(result, before, { now, force: args.force === "1" || args.force === "true" });
   const dates = [...new Set([todayMyt(), ...result.showtimes.map(s => s.business_date)])].sort();
   const days = dates.map(date => ({ date, cinemas: result.cinemas, errors: [], showtimes: result.showtimes.filter(s => s.business_date === date) }));
   await addGscMovieInfo(days);
@@ -142,11 +159,7 @@ async function build() {
   // Every cinema failing (e.g. an API change) must not replace a good snapshot with an empty one.
   if (!total && days.every((d) => d.errors.length)) throw new Error("no showtimes at all, every day had errors");
   const snapshot = { ...encodeSnapshot(days, new Date().toISOString()), unique: true };
-  // A chain answering with a short cinema list (and no error) must not replace a good snapshot.
-  const before = args.guard && args.force !== "1" && args.force !== "true" ? await published(args.guard) : null;
-  const lost = before ? snapshotRegressions(before, snapshot) : [];
-  if (lost.length) throw new Error(`not publishing, the new snapshot lost cinemas (run the workflow with "force" to publish anyway):\n${lost.join("\n")}`);
   write(snapshot);
 }
 
-if (!(args.reuse && (await reuse(args.reuse)))) await build();
+if (import.meta.url === pathToFileURL(process.argv[1] || "").href && !(args.reuse && (await reuse(args.reuse)))) await build();

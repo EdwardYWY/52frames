@@ -242,28 +242,41 @@ export function decodeSnapshot(snap) {
   return { days: snap.days, errors: snap.errors || {}, cinemas, showtimes, generatedAt: snap.generated_at, unique: snap.unique === true };
 }
 
-/** Per chain, how many cinemas have at least one show in a packed snapshot. */
-function cinemasWithShows(snap) {
-  const seen = new Set(snap ? snapshotRows(snap).map((row) => row[1]) : []);
-  const counts = {};
-  for (const index of seen) {
-    const chain = snap.cinemas[index]?.[0];
-    if (chain) counts[chain] = (counts[chain] || 0) + 1;
+/**
+ * What a packed snapshot still has to come at `now`: how many cinemas and shows per chain ("TGV") and,
+ * up to tomorrow, per chain and booking day ("TGV 2026-12-25").
+ */
+function showsAhead(snap, now) {
+  const ahead = new Map();
+  const tomorrow = now && addDays(now.slice(0, 10), 1);
+  for (const [day, cinema, , minute] of snap ? snapshotRows(snap) : []) {
+    const date = snap.days[day];
+    if (now && `${addDays(date, Math.floor(minute / 1440))}T${hm(((minute % 1440) + 1440) % 1440)}` < now) continue;
+    const chain = snap.cinemas[cinema][0];
+    for (const key of date <= tomorrow ? [chain, `${chain} ${date}`] : [chain]) {
+      if (!ahead.has(key)) ahead.set(key, { cinemas: new Set(), shows: 0 });
+      ahead.get(key).cinemas.add(cinema);
+      ahead.get(key).shows++;
+    }
   }
-  return counts;
+  return ahead;
 }
 
 /**
- * Why a new packed snapshot shouldn't replace the published one: a chain that had cinemas with
- * shows now has far fewer (its API answered with a short list, as GSC's has done overnight).
- * Returns one message per chain, [] when the new one is fine.
+ * Why a new packed snapshot shouldn't replace the published one: a chain has far fewer cinemas or
+ * shows than before, in all or on a day up to tomorrow (its API answered with a short list, as GSC's has
+ * done overnight). Only shows still to start at `now` ("2026-12-25T00:20", Malaysian time) count, in both.
+ * Later days aren't checked one by one: a withdrawn preview there would block every refresh for weeks.
+ * Returns the reasons, [] when the new one is fine.
  */
-export function snapshotRegressions(previous, next, minShare = SNAPSHOT_MIN_CINEMA_SHARE) {
-  const before = cinemasWithShows(previous);
-  const after = cinemasWithShows(next);
-  return Object.entries(before)
-    .filter(([chain, count]) => count >= 5 && (after[chain] || 0) < count * minShare)
-    .map(([chain, count]) => `${chain}: cinemas with shows ${after[chain] || 0}, down from ${count}`);
+export function snapshotRegressions(previous, next, now = "", minShare = SNAPSHOT_MIN_CINEMA_SHARE) {
+  const after = showsAhead(next, now);
+  return [...showsAhead(previous, now)].flatMap(([key, before]) => {
+    if (before.cinemas.size < 5) return [];
+    const { cinemas, shows } = after.get(key) || { cinemas: new Set(), shows: 0 };
+    if (cinemas.size < before.cinemas.size * minShare) return [`${key}: cinemas with shows ${cinemas.size}, down from ${before.cinemas.size}`];
+    return shows < before.shows * minShare ? [`${key}: shows ${shows}, down from ${before.shows}`] : [];
+  });
 }
 
 /**

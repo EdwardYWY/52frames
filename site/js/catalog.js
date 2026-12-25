@@ -3,9 +3,14 @@ import { GSC, createProviders, domParseXml, parseGscShowtimes } from './provider
 import { mapLimit } from './aggregator.js';
 import { bookingDayMyt } from './models.js';
 
+/**
+ * Everything the chains list from the booking day under way (until 6 am: last night's) on.
+ * `unread(show)`: whether an earlier show belongs to a request that failed, and to nothing that was answered.
+ */
 export async function collectCatalogue({ fetch: fetchImpl = globalThis.fetch, parseXml = domParseXml, chains = ['GSC', 'TGV'], region = '', signal, concurrency = 4, now = new Date(), onProgress = () => {} } = {}) {
   const providers = createProviders({ fetch: fetchImpl, parseXml });
-  const cinemas = [], shows = [], errors = [];
+  const cinemas = [], shows = [], errors = [], failed = [];
+  const answered = new Set(); // TGV answers per cinema and date, for all movies: "cinema|date"
   const from = bookingDayMyt(now);
   const wanted = c => !region || c.region.toLowerCase().includes(region.toLowerCase());
   let done = 0, total = 0;
@@ -27,6 +32,7 @@ export async function collectCatalogue({ fetch: fetchImpl = globalThis.fetch, pa
       try { await worker(job); } catch (e) {
         if (signal?.aborted) throw e;
         errors.push(`${job.label}: ${e.message}`);
+        failed.push(job.lists);
       } finally { onProgress({ done: ++done, total }); }
     });
   };
@@ -39,7 +45,8 @@ export async function collectCatalogue({ fetch: fetchImpl = globalThis.fetch, pa
       for (const movie of xml.getElementsByTagName('parent')) {
         const id = movie.getAttribute('code');
         const dates = [...new Set(Array.from(movie.getElementsByTagName('show'), s => s.getAttribute('opsdate')))].filter(d => d >= from);
-        for (const date of dates) jobs.push({ id, date, label: `GSC ${movie.getAttribute('title')} ${date}` });
+        for (const date of dates) jobs.push({ id, date, label: `GSC ${movie.getAttribute('title')} ${date}`,
+          lists: s => s.chain === 'GSC' && s.movie_title === movie.getAttribute('title') && s.business_date === date });
       }
       await run(jobs, async ({ id, date }) => {
         const url = `${GSC.showtimesUrl.replace('ByLocation', 'ByMovie')}?${new URLSearchParams({ parentid: id, oprndate: date })}`;
@@ -65,7 +72,8 @@ export async function collectCatalogue({ fetch: fetchImpl = globalThis.fetch, pa
       const base = 'https://api.tgv.com.my/api';
       const tabs = await json(`${base}/movies/v1/movielist/getmoviepagemovielist`);
       const movies = new Map();
-      await run(tabs.movielistinfo.map(t => ({ key: t.key, label: `TGV catalogue ${t.key}` })), async ({ key }) => {
+      const onOtherList = title => [...movies.values()].some(m => m.name === title);
+      await run(tabs.movielistinfo.map(t => ({ key: t.key, label: `TGV catalogue ${t.key}`, lists: s => s.chain === 'TGV' && !onOtherList(s.movie_title) })), async ({ key }) => {
         const data = await (await get(`${base}/movies/v1/movielist/${key}`)).json();
         // A tab with nothing published yet (TGV's film festival tab, since Dec 2026) answers
         // "Items not found" (inv.itemkey). That is an empty list, not a failure.
@@ -73,20 +81,30 @@ export async function collectCatalogue({ fetch: fetchImpl = globalThis.fetch, pa
         if (data.success === false) throw new Error('Chain returned an unsuccessful response');
         for (const m of data.results?.movies || []) movies.set(m.recid, m);
       });
-      const venueDays = new Map();
-      await run([...movies.values()].map(m => ({ movie: m, label: `TGV dates ${m.name}` })), async ({ movie }) => {
+      const movieDays = [];
+      await run([...movies.values()].map(m => ({ movie: m, label: `TGV dates ${m.name}`, lists: s => s.chain === 'TGV' && s.movie_title === m.name })), async ({ movie }) => {
         const dates = await json(`${base}/boxoffice/v1/moviesession_getsessionbusinessdates`, { movieid: movie.recid, location: '' });
         for (const date of dates.businessdates || []) {
-          if (date < from) continue;
-          const locations = await json(`${base}/boxoffice/v1/moviesession_getmoviecinemas`, { movieid: movie.recid, businessday: date });
-          for (const location of locations.locations || []) for (const cinema of location.cinemaids || []) {
-            const venue = venues.find(c => c.cinema_id === cinema.cinemaid);
-            if (venue) venueDays.set(`${date}|${venue.cinema_id}`, { venue, date, label: `TGV ${venue.name} ${date}` });
-          }
+          if (date >= from) movieDays.push({ movie, date, label: `TGV dates ${movie.name} ${date}`,
+            lists: s => s.chain === 'TGV' && s.movie_title === movie.name && s.business_date === date });
         }
       });
-      await run([...venueDays.values()], async ({ venue, date }) => shows.push(...await providers.TGV.fetchShowtimes(venue, date, signal)));
+      // Each date is a job of its own, so one that fails doesn't take the movie's other dates with it.
+      const venueDays = new Map();
+      await run(movieDays, async ({ movie, date }) => {
+        const locations = await json(`${base}/boxoffice/v1/moviesession_getmoviecinemas`, { movieid: movie.recid, businessday: date });
+        for (const location of locations.locations || []) for (const cinema of location.cinemaids || []) {
+          const venue = venues.find(c => c.cinema_id === cinema.cinemaid);
+          if (venue) venueDays.set(`${date}|${venue.cinema_id}`, { venue, date, label: `TGV ${venue.name} ${date}`,
+            lists: s => s.chain === 'TGV' && s.cinema_id === venue.cinema_id && s.business_date === date });
+        }
+      });
+      await run([...venueDays.values()], async ({ venue, date }) => {
+        shows.push(...await providers.TGV.fetchShowtimes(venue, date, signal));
+        answered.add(`${venue.cinema_id}|${date}`);
+      });
     } catch (e) { if (signal?.aborted) throw e; errors.push(`TGV could not load catalogue: ${e.message}`); }
   }
-  return { cinemas, showtimes: shows, errors };
+  const unread = s => !(s.chain === 'TGV' && answered.has(`${s.cinema_id}|${s.business_date}`)) && failed.some(lists => lists(s));
+  return { cinemas, showtimes: shows, errors, unread };
 }

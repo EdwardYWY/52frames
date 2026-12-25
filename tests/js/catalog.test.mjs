@@ -81,3 +81,27 @@ test('a refresh just after midnight still collects the night before', async () =
   assert.deepEqual(await datesAt('00:20'), ['2026-12-24', '2026-12-25']);
   assert.deepEqual(await datesAt('06:00'), ['2026-12-25']);
 });
+test('TGV: a date that fails loses only that date, and is reported', async () => {
+  const asked = [];
+  const fetch = async (url, options = {}) => {
+    const body = JSON.parse(options.body || '{}');
+    let data;
+    if (url.includes('getstatecinema')) data = fixture('tgv_states.json');
+    else if (url.endsWith('getmoviepagemovielist')) data = { results: { movielistinfo: [{ key: 'nowselling' }] } };
+    else if (url.endsWith('/nowselling')) data = { results: { movies: [{ recid: 'a', name: 'A' }] } };
+    else if (url.endsWith('getsessionbusinessdates')) data = { results: { businessdates: ['2099-12-15', '2099-12-16', '2099-12-17'] } };
+    else if (url.endsWith('getmoviecinemas')) {
+      if (body.businessday === '2099-12-15') return { ok: false, status: 500 };
+      data = { results: { locations: [{ cinemaids: [{ cinemaid: 'PKL' }] }] } };
+    } else {
+      asked.push(body.businessdate);
+      if (body.businessdate === '2099-12-17') return { ok: false, status: 503 };
+      data = { success: true, results: { movies: [], businessday: { cinemas: [] } } };
+    }
+    return { ok: true, json: async () => data };
+  };
+  const result = await collectCatalogue({ fetch, parseXml, chains: ['TGV'] });
+  assert.deepEqual(asked.sort(), ['2099-12-16', '2099-12-17']);
+  assert.equal(result.errors.length, 2);
+  assert.match(result.errors[0], /^TGV dates A 2099-12-15: HTTP 500/);
+});

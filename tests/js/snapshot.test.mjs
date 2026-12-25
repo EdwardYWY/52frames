@@ -115,7 +115,7 @@ test("snapshotRegressions: a chain that lost most of its cinemas blocks the refr
   // Ten cinemas per chain, each with one show; then GSC answers with a one-cinema list.
   const pack = (gsc, tgv) => {
     const cinemas = [...Array(gsc).keys()].map((i) => ["GSC", String(i), `G${i}`]).concat([...Array(tgv).keys()].map((i) => ["TGV", String(i), `T${i}`]));
-    return { version: 3, cinemas, shows: cinemas.map((_, i) => [0, i, 0, 600, 0, 0, 0]) };
+    return { version: 3, days: ["2026-12-25"], cinemas, shows: cinemas.map((_, i) => [0, i, 0, 600, 0, 0, 0]) };
   };
   assert.deepEqual(snapshotRegressions(pack(10, 10), pack(10, 10)), []);
   assert.deepEqual(snapshotRegressions(pack(10, 10), pack(7, 12)), []);
