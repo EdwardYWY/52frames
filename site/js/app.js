@@ -2011,6 +2011,17 @@ function render() {
 
 // ---------------------------------------------------------------- wiring
 
+/** Keep unchanged files between visits (sw.js, which also says how to switch that off). */
+async function keepFiles() {
+  try {
+    await navigator.serviceWorker.register("sw.js", { updateViaCache: "none" });
+    const { active } = await navigator.serviceWorker.ready;
+    active.postMessage(performance.getEntriesByType("resource").map((file) => file.name));
+  } catch {
+    // Not supported or blocked: the browser's own cache is used, as before.
+  }
+}
+
 function init() {
   // Analytics (~170 KB with Google's tag) waits for the showtimes, so it doesn't share the connection
   // with them. Events until then are kept in pendingAnalytics.
@@ -2291,6 +2302,7 @@ function init() {
   snapshotOnce().finally(() => whenIdle(() => {
     startSeatPreview();
     startAnalytics();
+    keepFiles();
   }));
 }
 

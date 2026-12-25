@@ -33,6 +33,10 @@ const USER_AGENT = "Mozilla/5.0 (compatible; 52frames-showtimes/1.0; +https://ed
 /** A copy's file name. The width in it is what the page puts in srcset (posterCandidates). */
 export const posterFile = (url, width, format = "webp") => `${createHash("sha256").update(url).digest("hex").slice(0, 16)}-${width}w.${format}`;
 
+/** The address of a copy, with the contents of it and its AVIF twin in "?v=": a new picture gets a new address (site/sw.js). */
+const posterAddress = (url, width, copies) =>
+  `posters/${posterFile(url, width)}?v=${FORMATS.map((format) => createHash("sha256").update(copies.get(posterFile(url, width, format))).digest("hex").slice(0, 6)).join("-")}`;
+
 async function get(url, fetchImpl) {
   const res = await fetchImpl(url, { headers: { "user-agent": USER_AGENT }, signal: AbortSignal.timeout(30000) });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -52,7 +56,7 @@ export async function shrinkPosters(snap, { resize, save, reuse = "", fetch: fet
   const source = (row) => row[big] || row[small];
   const urls = [...new Set(snap.movies.map(source))].filter((url) => /^https:\/\//.test(url));
   const counts = { reused: 0, made: 0, failed: 0 };
-  const done = new Set();
+  const done = new Map(); // poster -> its copies by name
 
   const wanted = Object.values(WIDTHS).flatMap((width) => FORMATS.map((format) => ({ width, format })));
 
@@ -62,7 +66,7 @@ export async function shrinkPosters(snap, { resize, save, reuse = "", fetch: fet
       try {
         const copies = await Promise.all(names.map((name) => get(new URL(name, reuse).href, fetchImpl)));
         copies.forEach((bytes, i) => save(names[i], bytes));
-        done.add(url);
+        done.set(url, new Map(copies.map((bytes, i) => [names[i], bytes])));
         counts.reused++;
         return;
       } catch {
@@ -73,7 +77,7 @@ export async function shrinkPosters(snap, { resize, save, reuse = "", fetch: fet
       const original = await get(url, fetchImpl);
       const copies = await Promise.all(wanted.map(({ width, format }) => resize(original, width, format)));
       copies.forEach((bytes, i) => save(names[i], bytes));
-      done.add(url);
+      done.set(url, new Map(copies.map((bytes, i) => [names[i], bytes])));
       counts.made++;
     } catch (err) {
       counts.failed++;
@@ -84,8 +88,8 @@ export async function shrinkPosters(snap, { resize, save, reuse = "", fetch: fet
   for (const row of snap.movies) {
     const url = source(row);
     if (!done.has(url)) continue;
-    row[big] = `posters/${posterFile(url, WIDTHS.poster_url)}`;
-    row[small] = `posters/${posterFile(url, WIDTHS.poster_small_url)}`;
+    row[big] = posterAddress(url, WIDTHS.poster_url, done.get(url));
+    row[small] = posterAddress(url, WIDTHS.poster_small_url, done.get(url));
   }
   return counts;
 }

@@ -113,6 +113,9 @@ npm run build
   wide, `scripts/posters.mjs`), because GSC serves PNGs of up to 1 MB each; the browser picks the size
   the screen needs, and WebP only if it can't show AVIF. Copies already published are reused, so each poster is fetched from its chain once. A
   poster that can't be copied, and the live fallback, use the chain's own address.
+- **Repeat visits** load only the page and the showtimes: a small service worker (`site/sw.js`) keeps the
+  scripts, styles, fonts and posters whose address holds a hash of their contents (150 files at most). To
+  switch it off for everybody, set `ON` to `false` in that file and publish; don't delete the file.
 - **Cinema names** use GSC's "Town - Mall" style for both chains: TGV's "TGV 1 Utama" shows as
   "Petaling Jaya - 1 Utama" (table `TGV_NAMES` in `site/js/places.js`, mirrored in
   `cinema_showtimes/tgv.py`; a new TGV cinema shows as "<State> - <name>" until it's added there).
@@ -191,6 +194,7 @@ site/
   js/providers.js   GSC + TGV fetch and parse (port of gsc.py / tgv.py); no DOM access
   js/aggregator.js  concurrency limit, sessionStorage cache, filter, group (port of aggregator.py)
   js/app.js         page code: grid, search, movie view, stars, location
+  sw.js             keeps unchanged files between visits, with a switch to turn that off
   js/seatmap.js     hold a showtime for 1.5 s to see its live seat map
   js/select.js      styled dropdowns over real <select>s (keyboard, screen readers, bottom sheet on phones)
 scripts/

@@ -96,6 +96,7 @@ export async function build(site, out) {
   const styles = readFileSync(join(site, "css/style.css"), "utf8")
     .replace(/url\("\.\.\/([^"]+)"\)/g, (_, file) => `url("../${file}?v=${version(readFileSync(join(site, file)))}")`);
   const cssVersion = save("css/style.css", (await esbuild.transform(styles, { loader: "css", minify: true })).code);
+  save("sw.js", (await esbuild.transform(readFileSync(join(site, "sw.js"), "utf8"), { minify: true })).code);
   const html = readFileSync(join(site, "index.html"), "utf8");
   const script = (await esbuild.transform(INLINE_SCRIPT.exec(html)[1], { minify: true })).code.trim();
   writeFileSync(join(out, "index.html"), buildPage(html, { script, app: appVersion, css: cssVersion }));
