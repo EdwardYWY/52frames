@@ -76,6 +76,7 @@ npm run build
 
 - **Movies**: a poster grid across all published booking dates, including advance sales.
   A date strip (All by default) shows only what's on a chosen day.
+  After midnight (Malaysian time) the night before's late shows stay listed until they start.
   Search by title or language ("CAN" or "Cantonese"; `/` focuses search), filter by region
   (All Malaysia by default), cinemas and chain. Concerts are hidden
   by default; the Content checkbox includes them. Musicals stay visible.
@@ -162,11 +163,13 @@ How it works:
    Failed catalogue refreshes do not replace a good snapshot with incomplete data. Neither does a
    refresh in which a chain has under 60% of the cinemas (with shows) it had before: GSC's cinema
    list has come back nearly empty overnight with no error. The run fails and the published snapshot
-   stays; to publish anyway, run the workflow by hand with *force* ticked.
+   stays; to publish anyway, run the workflow by hand with *force* ticked. The same goes for a chain with under
+   60% of its shows, in all or on a day up to tomorrow. When a few requests fail, the published shows of exactly
+   those are kept; whatever a chain answers replaces the old data. *force* publishes only what the chains answered.
 
    A snapshot older than 13 hours is still shown, with a note saying how old it is.
 
-2. **Live fallback.** If the snapshot is missing or older than 36 hours, the movie list
+2. **Live fallback.** If the snapshot is missing (after a second try) or older than 36 hours, the movie list
    discovers the catalogue live for the selected region and chains. Movie details reuse those
    sessions; a date missing from the snapshot can still load per cinema/date. Failures are shown
    while the remaining results stay available. Session requests are cached for 10 minutes.
@@ -323,9 +326,8 @@ python3 -m unittest discover -s tests -t .
 node --test "tests/js/*.test.mjs"     # or: npm test
 ```
 
-The JavaScript tests check the same counts, fields, after-midnight handling and title
-normalisation as the Python tests, and `parity.test.mjs` runs the Python parsers on the same fixtures
-and compares the output field by field. Node has no `DOMParser`, so the tests pass a small XML reader
+The JavaScript tests check the parsers' counts, fields and after-midnight handling, and
+`parity.test.mjs` runs the Python parsers on the same fixtures and compares the output field by field. Node has no `DOMParser`, so the tests pass a small XML reader
 (`tests/js/xml.mjs`) to the GSC parser.
 
 To time the movie view in a real browser (needs Playwright, which is not a project dependency),

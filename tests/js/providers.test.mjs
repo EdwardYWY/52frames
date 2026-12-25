@@ -1,4 +1,4 @@
-// Parser tests for site/js/providers.js, mirroring tests/test_providers.py.
+// Parser tests for site/js/providers.js. parity.test.mjs holds the Python parsers to the same values.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -53,6 +53,7 @@ test("GSC: show fields", () => {
   assert.equal(first.language, "MAN");
   assert.equal(first.sold_out, false);
   assert.match(first.booking_url, /showtime-by-movies\/6495/);
+  assert.deepEqual([first.latitude, first.longitude], [5.33306, 100.30667]);
 });
 
 test("GSC: posters come from the child film", () => {

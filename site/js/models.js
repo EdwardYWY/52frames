@@ -133,6 +133,14 @@ export function todayMyt(now = new Date()) {
   return addDays(new Date(now.getTime() + 8 * 3600 * 1000).toISOString().slice(0, 10), 0);
 }
 
+/** When the night before's booking day is over: its last shows start well before this. */
+export const NIGHT_ENDS = "06:00";
+
+/** The booking day under way in Malaysia: until 6 am still the day before, for its after-midnight shows. */
+export function bookingDayMyt(now = new Date()) {
+  return todayMyt(new Date(now.getTime() - parseInt(NIGHT_ENDS, 10) * 3600 * 1000));
+}
+
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
