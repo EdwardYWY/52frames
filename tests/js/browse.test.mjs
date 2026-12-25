@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makeShowtime, normalizeGenres } from '../../site/js/models.js';
-import { createMovieSearch, browseMovies, isConcert, screeningLabel, overnightLabel } from '../../site/js/browse.js';
+import { createMovieSearch, browseMovies, isConcert, listedDates, screeningLabel, overnightLabel } from '../../site/js/browse.js';
 
 const show = (title, day, time = '20:00', extra = {}) => makeShowtime({ movie_title: title, business_date: day, start: `${day}T${time}`, ...extra });
 test('earliest sort uses booking day, today A–Z then advance dates A–Z', () => {
@@ -74,4 +74,14 @@ test('after midnight, the night before\'s late shows stay listed until they star
   assert.deepEqual(titlesAt('2026-12-25T00:16'), ['Later', 'Morning']);
   assert.deepEqual(titlesAt('2026-12-25T01:31'), ['Morning']);
   assert.equal(screeningLabel(night, '2026-12-25'), 'Showing now', 'a late show still to come is not a past "next screening"');
+});
+
+test("listedDates: last night's date goes once its last late show has started", () => {
+  const byDate = new Map([
+    ['2026-12-25', [show('River', '2026-12-25', '10:00')]],
+    ['2026-12-24', [show('River', '2026-12-24', '21:00'), show('River', '2026-12-24', '01:30', { start: '2026-12-25T01:30' })]],
+  ]);
+  assert.deepEqual(listedDates(byDate, '2026-12-25T01:30'), ['2026-12-24', '2026-12-25']);
+  assert.deepEqual(listedDates(byDate, '2026-12-25T01:31'), ['2026-12-25']);
+  assert.deepEqual(listedDates(byDate, '2026-12-25T01:00', s => s.start.endsWith('21:00')), [], 'the filter and the clock apply to the same show');
 });

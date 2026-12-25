@@ -15,6 +15,9 @@ export const overnightLabel = show => `${show.start.slice(11, 16)}${show.start.s
  * today's booking day on, and the night before's after-midnight shows until they start.
  */
 export const isListed = (show, now) => show.business_date >= now.slice(0, 10) || show.start >= now;
+/** The dates of `byDate` (date -> shows) with a show that is still listed at `now` and passes `keep`, in order. */
+export const listedDates = (byDate, now, keep = () => true) =>
+  [...byDate].filter(([, list]) => list.some(s => isListed(s, now) && keep(s))).map(([date]) => date).sort();
 export function screeningLabel(date, today) {
   if (date <= today) return 'Showing now';
   const { day, month, year } = dateNames(date);

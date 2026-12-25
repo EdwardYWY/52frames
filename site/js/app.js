@@ -6,7 +6,7 @@ import { avifSrcset, collectShowtimes, createCache, filterShowtimes, lightPoster
 import { NIGHT_ENDS, REGIONS, bookingDayMyt, dateNames, movieGroupKey, distanceKm, todayMyt } from "./models.js";
 import { GSC_PREMIUM_HALL_GROUPS, TGV_LOCATIONS, TGV_NAMES } from "./places.js";
 import { enhanceSelect } from "./select.js";
-import { createMovieSearch, isConcert, isListed, screeningLabel, overnightLabel } from "./browse.js";
+import { createMovieSearch, isConcert, isListed, listedDates, screeningLabel, overnightLabel } from "./browse.js";
 import { loadSnapshot } from "./snapshot.js";
 import { hallLabel, hallTypes, sortHallTypes } from "./halls.js";
 // Keep early interactions while the optional module loads, without delaying the app.
@@ -150,17 +150,14 @@ function indexOf(shows) {
 }
 
 /**
- * The booking dates a movie has in `shows`, among those passing `keep`, in order. A popular movie
+ * The booking dates a movie still has in `shows`, among those passing `keep`, in order. A popular movie
  * has ~30k shows over ~35 dates: each date stops at its first show that passes.
  */
 const movieDates = (shows, key, keep) =>
-  [...indexOf(shows).movieDays(key)].filter(([, list]) => list.some(keep)).map(([date]) => date).sort();
+  listedDates(indexOf(shows).movieDays(key), listedAt(), keep);
 
 /** The booking dates in `shows` with something still listed: from today on, and last night's until its late shows start. */
-function upcomingDates(shows) {
-  const now = listedAt();
-  return [...indexOf(shows).byDay].filter(([, list]) => list.some((s) => isListed(s, now))).map(([date]) => date).sort();
-}
+const upcomingDates = (shows) => listedDates(indexOf(shows).byDay, listedAt());
 
 /** Both the movie and cinema lists apply their own cutoff for past dates. */
 function onPickedDate(shows) {
@@ -811,6 +808,7 @@ async function load(view = state.main) {
     const atCinema = matchesCinema($("m-cinema"));
     const dates = movieDates(snap.showtimes, state.movieKey, (s) => inScope(s.chain, s.region, chains, region) && atCinema(s));
     if (dates.length && !dates.includes(view.date)) view.date = dates[0];
+    else if (!dates.length && view.date < todayMyt()) view.date = todayMyt(); // a link to last night, now over
   }
   if (snap && (view === state.main || snap.days.includes(view.date))) {
     const pool = view === state.main ? snap.showtimes : indexOf(snap.showtimes).byDay.get(view.date) || [];
