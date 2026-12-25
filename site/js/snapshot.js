@@ -24,6 +24,8 @@ export const LEGACY_SNAPSHOT_URL = "data/showtimes.json";
 export const SNAPSHOT_MAX_AGE_MS = 13 * 3600 * 1000;
 /** Older than this, the page stops using it and fetches live instead (scheduled runs can be skipped for hours). */
 export const SNAPSHOT_STALE_LIMIT_MS = 36 * 3600 * 1000;
+/** How long to wait before trying a failed download once more. */
+export const SNAPSHOT_RETRY_MS = 1500;
 /** A refresh listing fewer than this share of a chain's cinemas (with shows) than before isn't published. */
 export const SNAPSHOT_MIN_CINEMA_SHARE = 0.6;
 export const SNAPSHOT_VERSION = 4;
@@ -269,16 +271,28 @@ export function snapshotRegressions(previous, next, minShare = SNAPSHOT_MIN_CINE
  * `stale` is true once it's past its refresh time: still shown, with its age.
  * With `keepExpired`, one older than `maxAge` comes back too, marked `expired`: the page shows it
  * at once (with its age) while it fetches live, instead of a blank page for the minutes that takes.
+ * A failed download is tried once more after `retryMs`. `started` is a request already under way for
+ * the first try (null when it failed).
  */
-export async function loadSnapshot({ url = SNAPSHOT_URL, fetch: fetchImpl = globalThis.fetch, now = Date.now(), maxAge = SNAPSHOT_STALE_LIMIT_MS, keepExpired = false } = {}) {
-  try {
-    const res = await fetchImpl(url, { cache: "no-cache" });
-    if (!res?.ok) return null;
+export async function loadSnapshot({ url = SNAPSHOT_URL, fetch: fetchImpl = globalThis.fetch, started = null, retryMs = SNAPSHOT_RETRY_MS, now = Date.now(), maxAge = SNAPSHOT_STALE_LIMIT_MS, keepExpired = false } = {}) {
+  const read = async (request) => {
+    const res = await request;
+    if (!res?.ok) throw new Error("no snapshot");
     const snap = await res.json();
     const age = now - Date.parse(snap.generated_at);
-    if (!Number.isFinite(age)) return null;
+    if (!Number.isFinite(age)) throw new Error("no snapshot date");
     if (age > maxAge) return keepExpired ? { ...decodeSnapshot(snap), stale: true, expired: true } : null;
     return { ...decodeSnapshot(snap), stale: age > SNAPSHOT_MAX_AGE_MS, expired: false };
+  };
+  const request = () => fetchImpl(url, { cache: "no-cache" });
+  try {
+    return await read(started ?? request());
+  } catch {
+    // Fetching live takes hundreds of requests to the chains: try the one file again first.
+    await new Promise((resolve) => setTimeout(resolve, retryMs));
+  }
+  try {
+    return await read(request());
   } catch {
     return null; // No snapshot (local dev, first deploy, broken file): fetch live instead.
   }

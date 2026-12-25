@@ -65,11 +65,38 @@ test("loadSnapshot: an old file is kept and marked stale; a very old or missing 
   assert.equal(expired.expired, true);
   assert.equal(expired.stale, true);
   assert.equal(fresh.expired, false);
-  assert.equal(await loadSnapshot({ fetch: serve({ ...snap, generated_at: "nonsense" }), keepExpired: true }), null);
-  assert.equal(await loadSnapshot({ fetch: serve({ ...snap, generated_at: "nonsense" }) }), null);
-  assert.equal(await loadSnapshot({ fetch: serve(null, false) }), null);
-  assert.equal(await loadSnapshot({ fetch: async () => { throw new Error("offline"); } }), null);
+  assert.equal(await loadSnapshot({ fetch: serve({ ...snap, generated_at: "nonsense" }), keepExpired: true, retryMs: 0 }), null);
+  assert.equal(await loadSnapshot({ fetch: serve({ ...snap, generated_at: "nonsense" }), retryMs: 0 }), null);
+  assert.equal(await loadSnapshot({ fetch: serve(null, false), retryMs: 0 }), null);
+  assert.equal(await loadSnapshot({ fetch: async () => { throw new Error("offline"); }, retryMs: 0 }), null);
   assert.ok(makeShowtime);
+});
+
+test("loadSnapshot: a failed download is tried once more, then falls back (null)", async () => {
+  const body = encodeSnapshot(sampleDays(), "2026-10-14T06:00:00.000Z");
+  const now = Date.parse("2026-10-14T10:00:00Z");
+  const good = { ok: true, json: async () => body };
+  const load = async (answers, options = {}) => {
+    let calls = 0;
+    const fetch = async () => {
+      const answer = answers[calls++];
+      if (answer instanceof Error) throw answer;
+      return answer;
+    };
+    const snap = await loadSnapshot({ fetch, now, retryMs: 0, ...options });
+    return { shows: snap?.showtimes.length ?? null, calls };
+  };
+  const offline = new Error("offline");
+  const cutOff = { ok: true, json: async () => { throw new SyntaxError("cut off"); } };
+  assert.deepEqual(await load([good]), { shows: 14, calls: 1 });
+  for (const failed of [offline, { ok: false }, cutOff]) assert.deepEqual(await load([failed, good]), { shows: 14, calls: 2 });
+  assert.deepEqual(await load([offline, offline, good]), { shows: null, calls: 2 }, "no third try");
+  // The request index.html starts early counts as the first try; it gives null when it failed.
+  assert.deepEqual(await load([], { started: Promise.resolve(good) }), { shows: 14, calls: 0 });
+  assert.deepEqual(await load([good], { started: Promise.resolve(null) }), { shows: 14, calls: 1 });
+  assert.deepEqual(await load([offline], { started: Promise.resolve(null) }), { shows: null, calls: 1 });
+  // A good answer that is only too old isn't a failed download.
+  assert.deepEqual(await load([good, good], { now: Date.parse("2026-10-16T10:00:00Z") }), { shows: null, calls: 1 });
 });
 
 test("cinemas sharing a GSC code (regular + premium hall) stay separate", () => {

@@ -944,7 +944,7 @@ let snapshotPromise = null;
 // Premium halls are folded into their cinemas once, as the snapshot arrives.
 const snapshotOnce = () =>
   (snapshotPromise ??= loadSnapshot({
-    fetch: window.showtimesRequest ? () => window.showtimesRequest : undefined,
+    started: window.showtimesRequest,
     keepExpired: true,
   }).then((snap) => {
     if (!snap) return null;

@@ -167,7 +167,7 @@ How it works:
 
    A snapshot older than 13 hours is still shown, with a note saying how old it is.
 
-2. **Live fallback.** If the snapshot is missing or older than 36 hours, the movie list
+2. **Live fallback.** If the snapshot is missing (after a second try) or older than 36 hours, the movie list
    discovers the catalogue live for the selected region and chains. Movie details reuse those
    sessions; a date missing from the snapshot can still load per cinema/date. Failures are shown
    while the remaining results stay available. Session requests are cached for 10 minutes.
