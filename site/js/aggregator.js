@@ -60,7 +60,7 @@ export function groupByMovie(showtimes) {
 // Used as srcset hints; the browser picks the smallest that is sharp enough, and when both chains
 // have a poster the higher-resolution one is first.
 // The deploy's own copies (scripts/posters.mjs) say their width in the name.
-const OWN_POSTER = /^posters\/(\w+)-(\d+)w\.webp$/;
+const OWN_POSTER = /^posters\/(\w+)-(\d+)w\.webp(\?v=[\w-]+)?$/;
 const POSTER_WIDTHS = { GSC: [500, 232], TGV: [436, 0] };
 
 /** Poster candidates for one movie, highest resolution first: [{url, width}]. */
@@ -81,7 +81,7 @@ export function posterCandidates(shows) {
  */
 export function avifSrcset(candidates) {
   if (!candidates.length || !candidates.every((c) => OWN_POSTER.test(c.url))) return "";
-  return candidates.map((c) => `${c.url.replace(/webp$/, "avif")} ${c.width}w`).join(", ");
+  return candidates.map((c) => `${c.url.replace(/webp(?=$|\?)/, "avif")} ${c.width}w`).join(", ");
 }
 
 // GSC's posters are PNGs (about 1 MB at 500 px, 230 KB at 232 px); TGV's 436 px JPEG is about 50 KB.
