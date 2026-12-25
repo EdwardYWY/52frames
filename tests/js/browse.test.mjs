@@ -6,7 +6,7 @@ import { createMovieSearch, browseMovies, isConcert, screeningLabel, overnightLa
 const show = (title, day, time = '20:00', extra = {}) => makeShowtime({ movie_title: title, business_date: day, start: `${day}T${time}`, ...extra });
 test('earliest sort uses booking day, today A–Z then advance dates A–Z', () => {
   const shows = [show('Zebra', '2026-10-14', '09:00'), show('Alpha', '2026-10-14', '23:00'), show('Later', '2026-12-16'), show('Beta', '2026-10-15'), show('Old', '2026-10-13')];
-  assert.deepEqual(browseMovies(shows, { today: '2026-10-14', sort: 'time' }).map(m => m.title), ['Alpha', 'Zebra', 'Beta', 'Later']);
+  assert.deepEqual(browseMovies(shows, { now: '2026-10-14', sort: 'time' }).map(m => m.title), ['Alpha', 'Zebra', 'Beta', 'Later']);
   assert.equal(screeningLabel('2026-10-14', '2026-10-14'), 'Showing now');
   assert.equal(screeningLabel('2026-12-16', '2026-10-14'), 'Next screening: 16 Dec 2026');
 });
@@ -23,7 +23,7 @@ test('compound and repeated genres from both chains collapse into unique labels'
 test('midnight retains previous booking date and adds +1 in previews', () => {
   const late = show('Doomsday', '2026-12-16', '00:05', { start: '2026-12-17T00:05' });
   assert.equal(overnightLabel(late), '00:05 +1');
-  assert.equal(browseMovies([late], { today: '2026-10-14' })[0].nextDate, '2026-12-16');
+  assert.equal(browseMovies([late], { now: '2026-10-14' })[0].nextDate, '2026-12-16');
   assert.equal(overnightLabel(show('Day', '2026-12-16')), '20:00');
 });
 
@@ -56,7 +56,22 @@ test('indexed cards keep the earliest metadata, including ties and later subtitl
   const one = show('River', today, '22:00', { chain: 'GSC', rating: 'P12', poster_url: 'first' });
   const two = { ...one, start: '2026-10-14T12:00', rating: 'U', poster_url: 'second' };
   const shows = [one, two, { ...one, start: two.start }, { ...one, subtitles: ['BM'] }];
-  const [expected] = browseMovies(shows, { today });
+  const [expected] = browseMovies(shows, { now: today });
   const [actual] = createMovieSearch(shows, today)('').movies;
   assert.deepEqual({ ...actual, shows: expected.shows }, expected);
+});
+
+test('after midnight, the night before\'s late shows stay listed until they start', () => {
+  const night = '2026-12-24';
+  const evening = show('Evening', night, '21:00');
+  const late = show('Late', night, '00:15', { start: '2026-12-25T00:15' });
+  const later = show('Later', night, '01:30', { start: '2026-12-25T01:30' });
+  const morning = show('Morning', '2026-12-25', '10:00');
+  const titlesAt = now => createMovieSearch([evening, late, later, morning], now)('', 'time').movies.map(m => m.title);
+  assert.deepEqual(titlesAt('2026-12-24T23:59'), ['Evening', 'Late', 'Later', 'Morning']);
+  assert.deepEqual(titlesAt('2026-12-25T00:00'), ['Late', 'Later', 'Morning'], 'the evening is over, the late shows are not');
+  assert.deepEqual(titlesAt('2026-12-25T00:15'), ['Late', 'Later', 'Morning'], 'starting this minute');
+  assert.deepEqual(titlesAt('2026-12-25T00:16'), ['Later', 'Morning']);
+  assert.deepEqual(titlesAt('2026-12-25T01:31'), ['Morning']);
+  assert.equal(screeningLabel(night, '2026-12-25'), 'Showing now', 'a late show still to come is not a past "next screening"');
 });

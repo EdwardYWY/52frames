@@ -3,10 +3,10 @@
 // aggregator.js.
 
 import { avifSrcset, collectShowtimes, createCache, filterShowtimes, lightPosters, summarizeMovies, uniqueShows } from "./aggregator.js";
-import { REGIONS, dateNames, movieGroupKey, distanceKm, todayMyt } from "./models.js";
+import { NIGHT_ENDS, REGIONS, bookingDayMyt, dateNames, movieGroupKey, distanceKm, todayMyt } from "./models.js";
 import { GSC_PREMIUM_HALL_GROUPS, TGV_LOCATIONS, TGV_NAMES } from "./places.js";
 import { enhanceSelect } from "./select.js";
-import { createMovieSearch, isConcert, screeningLabel, overnightLabel } from "./browse.js";
+import { createMovieSearch, isConcert, isListed, screeningLabel, overnightLabel } from "./browse.js";
 import { loadSnapshot } from "./snapshot.js";
 import { hallLabel, hallTypes, sortHallTypes } from "./halls.js";
 // Keep early interactions while the optional module loads, without delaying the app.
@@ -156,8 +156,11 @@ function indexOf(shows) {
 const movieDates = (shows, key, keep) =>
   [...indexOf(shows).movieDays(key)].filter(([, list]) => list.some(keep)).map(([date]) => date).sort();
 
-/** The booking dates in `shows` from today on. */
-const upcomingDates = (shows) => [...indexOf(shows).byDay.keys()].filter((d) => d >= todayMyt()).sort();
+/** The booking dates in `shows` with something still listed: from today on, and last night's until its late shows start. */
+function upcomingDates(shows) {
+  const now = listedAt();
+  return [...indexOf(shows).byDay].filter(([, list]) => list.some((s) => isListed(s, now))).map(([date]) => date).sort();
+}
 
 /** Both the movie and cinema lists apply their own cutoff for past dates. */
 function onPickedDate(shows) {
@@ -262,6 +265,12 @@ function foldShows(shows) {
 function nowMyt() {
   const d = new Date(Date.now() + 8 * 3600 * 1000);
   return `${d.toISOString().slice(0, 10)}T${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
+}
+
+/** The time the lists go by (isListed). It stands still once the night is over, so they aren't rebuilt every minute all day. */
+function listedAt() {
+  const now = nowMyt();
+  return now.slice(11) < NIGHT_ENDS ? now : `${now.slice(0, 10)}T${NIGHT_ENDS}`;
 }
 
 function runtime(mins) {
@@ -827,8 +836,8 @@ async function load(view = state.main) {
       const old = state.oldSnap;
       if (old) {
         view.cinemas = old.cinemas.filter((c) => inScope(c.chain, c.region, chains, region));
-        const today = todayMyt();
-        view.shows = old.showtimes.filter((s) => s.business_date >= today && inScope(s.chain, s.region, chains, region));
+        const now = listedAt();
+        view.shows = old.showtimes.filter((s) => isListed(s, now) && inScope(s.chain, s.region, chains, region));
         rememberCinemaPlaces(view.cinemas);
         view.source = old.generatedAt;
         view.stale = true;
@@ -1086,7 +1095,7 @@ function renderGrid() {
   const view = state.main;
   const filters = JSON.stringify([
     view.shows.length, view.cinemas.length, view.loading, chosenValues($("cinema")), chosenValues($("hall")), $("hide-concerts").checked,
-    todayMyt(), [...state.starred.keys()], state.here, state.places.size, selectedChains(), $("region").value,
+    listedAt(), [...state.starred.keys()], state.here, state.places.size, selectedChains(), $("region").value,
   ]);
   const sig = JSON.stringify([filters, state.date, searchText(), $("sort").value]);
   if (gridDrawn.shows === view.shows && gridDrawn.sig === sig) return;
@@ -1106,7 +1115,7 @@ function renderGrid() {
       titlesOf = { shows: view.shows, size: view.shows.length, titles: movieTitles(view.shows) };
     }
     // Days are disjoint, so even visiting every date retains at most two sets of show references.
-    gridSearch.days.set(state.date, createMovieSearch(visible, todayMyt(), titlesOf.titles));
+    gridSearch.days.set(state.date, createMovieSearch(visible, listedAt(), titlesOf.titles));
   }
   const { movies, cinemaCount } = gridSearch.days.get(state.date)(searchText(), $("sort").value);
   for (const m of movies) state.lastSummary.set(m.key, m);
@@ -1206,10 +1215,10 @@ let cinemasDrawn = { shows: null, sig: "" };
 
 function renderCinemas() {
   const view = state.main;
-  const today = todayMyt();
+  const now = listedAt();
   renderPickStrip($("c-dates"), "c-date", upcomingDates(view.shows));
   const query = looseText(cinemaQuery());
-  const filters = JSON.stringify([view.shows.length, view.cinemas.length, view.loading, state.date, $("c-sort").value, today,
+  const filters = JSON.stringify([view.shows.length, view.cinemas.length, view.loading, state.date, $("c-sort").value, now,
     [...state.starred.keys()], state.here, state.places.size, selectedChains(), $("region").value]);
   const sig = JSON.stringify([filters, query]);
   if (cinemasDrawn.shows === view.shows && cinemasDrawn.sig === sig) return;
@@ -1229,7 +1238,7 @@ function renderCinemas() {
 }
 
 function cinemaRows(view) {
-  const today = todayMyt();
+  const now = listedAt();
   const listed = view.cinemas.length ? view.cinemas : view.shows.map(s => ({
     chain: s.chain, name: s.cinema_name, region: s.region,
   }));
@@ -1246,7 +1255,7 @@ function cinemaRows(view) {
   // Each group contributes at most one movie per venue, even on "All dates".
   for (const group of indexOf(onPickedDate(view.shows)).byMovie.values()) {
     for (const show of group) {
-      if (show.business_date < today) continue;
+      if (!isListed(show, now)) continue;
       const row = venues.get(show.chain)?.get(show.cinema_name);
       if (!row) continue;
       row.shows++;
@@ -1287,11 +1296,11 @@ const CINEMA_POSTER_SIZES = "96px";
 let lastCinema = {};
 function cinemaShows(key) {
   const pool = state.snap?.showtimes || state.main.shows;
-  const today = todayMyt();
-  if (lastCinema.pool !== pool || lastCinema.size !== pool.length || lastCinema.key !== key || lastCinema.today !== today) {
+  const now = listedAt();
+  if (lastCinema.pool !== pool || lastCinema.size !== pool.length || lastCinema.key !== key || lastCinema.now !== now) {
     const [chain, name] = splitKey(key);
-    const shows = pool.filter(s => s.chain === chain && s.cinema_name === name && s.business_date >= today);
-    lastCinema = { pool, size: pool.length, key, today, shows };
+    const shows = pool.filter(s => s.chain === chain && s.cinema_name === name && isListed(s, now));
+    lastCinema = { pool, size: pool.length, key, now, shows };
   }
   return lastCinema.shows;
 }
@@ -1890,7 +1899,7 @@ function readAddress() {
   const at = location.hash.indexOf("?");
   if (at < 0) return;
   const params = new URLSearchParams(location.hash.slice(at + 1));
-  const day = (name) => (/^\d{4}-\d{2}-\d{2}$/.test(params.get(name) || "") && params.get(name) >= todayMyt() ? params.get(name) : null);
+  const day = (name) => (/^\d{4}-\d{2}-\d{2}$/.test(params.get(name) || "") && params.get(name) >= bookingDayMyt() ? params.get(name) : null);
   const option = (select, value) => value && [...select.options].some((o) => o.value === value);
   if (day("date")) state.date = day("date");
   setPlace(params.get("region"), params.has("chain") ? params.get("chain").split(",") : null);
@@ -1981,8 +1990,9 @@ function render() {
   for (const pill of document.querySelectorAll(".toggle[data-chain]")) {
     pill.setAttribute("aria-pressed", String(selectedChains().includes(pill.dataset.chain)));
   }
-  // A date that has passed (the page stayed open overnight) goes back to every date.
-  if (state.date && state.date < todayMyt()) state.date = "";
+  // A date that has passed (the page stayed open overnight) goes back to every date, once its
+  // after-midnight shows have started too.
+  if (state.date && state.date < todayMyt() && !state.main.loading && !upcomingDates(state.main.shows).includes(state.date)) state.date = "";
   $("c-region").value = $("region").value;
   renderTools();
   renderFilterSummary();

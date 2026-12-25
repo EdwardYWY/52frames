@@ -10,13 +10,18 @@ const concertLabel = label => {
 };
 export const isConcert = show => (show.genres || []).some(concertLabel) || (show.tags || []).some(concertLabel);
 export const overnightLabel = show => `${show.start.slice(11, 16)}${show.start.slice(0, 10) > show.business_date ? ' +1' : ''}`;
+/**
+ * Whether the lists still show it at `now` ("2026-12-25T00:10", Malaysian time): everything from
+ * today's booking day on, and the night before's after-midnight shows until they start.
+ */
+export const isListed = (show, now) => show.business_date >= now.slice(0, 10) || show.start >= now;
 export function screeningLabel(date, today) {
-  if (date === today) return 'Showing now';
+  if (date <= today) return 'Showing now';
   const { day, month, year } = dateNames(date);
   return `Next screening: ${day} ${month} ${year}`;
 }
-export function browseMovies(shows, { today, sort = 'shows' }) {
-  const movies = summarizeMovies(shows.filter(s => s.business_date >= today));
+export function browseMovies(shows, { now, sort = 'shows' }) {
+  const movies = summarizeMovies(shows.filter(s => isListed(s, now)));
   for (const movie of movies) {
     movie.nextDate = movie.shows.reduce((day, s) => s.business_date < day ? s.business_date : day, movie.shows[0].business_date);
   }
@@ -49,10 +54,10 @@ function venueOf(show) {
   return venue;
 }
 
-export function createMovieSearch(shows, today, titles) {
+export function createMovieSearch(shows, now, titles) {
   const groups = new Map();
   for (const show of shows) {
-    if (show.business_date < today) continue;
+    if (!isListed(show, now)) continue;
     const key = movieGroupKey(show);
     let group = groups.get(key);
     if (!group) {
@@ -105,7 +110,7 @@ export function createMovieSearch(shows, today, titles) {
         if (!matches) continue;
         if (matches < variants.size) {
           const subset = movie.shows.filter(s => variants.get(s.movie_title).includes(raw));
-          const [partial] = browseMovies(subset, { today });
+          const [partial] = browseMovies(subset, { now });
           partial.title = movie.title;
           movies.push(partial);
           for (const s of subset) cinemas.add(`${s.chain}|${s.cinema_name}`);

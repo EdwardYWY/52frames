@@ -76,6 +76,7 @@ npm run build
 
 - **Movies**: a poster grid across all published booking dates, including advance sales.
   A date strip (All by default) shows only what's on a chosen day.
+  After midnight (Malaysian time) the night before's late shows stay listed until they start.
   Search by title or language ("CAN" or "Cantonese"; `/` focuses search), filter by region
   (All Malaysia by default), cinemas and chain. Concerts are hidden
   by default; the Content checkbox includes them. Musicals stay visible.

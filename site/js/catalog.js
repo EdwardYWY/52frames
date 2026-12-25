@@ -1,12 +1,12 @@
 // Discover dates from each chain's movie catalogue, including advance sales.
 import { GSC, createProviders, domParseXml, parseGscShowtimes } from './providers.js';
 import { mapLimit } from './aggregator.js';
-import { todayMyt } from './models.js';
+import { bookingDayMyt } from './models.js';
 
-export async function collectCatalogue({ fetch: fetchImpl = globalThis.fetch, parseXml = domParseXml, chains = ['GSC', 'TGV'], region = '', signal, concurrency = 4, onProgress = () => {} } = {}) {
+export async function collectCatalogue({ fetch: fetchImpl = globalThis.fetch, parseXml = domParseXml, chains = ['GSC', 'TGV'], region = '', signal, concurrency = 4, now = new Date(), onProgress = () => {} } = {}) {
   const providers = createProviders({ fetch: fetchImpl, parseXml });
   const cinemas = [], shows = [], errors = [];
-  const today = todayMyt();
+  const from = bookingDayMyt(now);
   const wanted = c => !region || c.region.toLowerCase().includes(region.toLowerCase());
   let done = 0, total = 0;
   const get = async (url, body) => {
@@ -38,7 +38,7 @@ export async function collectCatalogue({ fetch: fetchImpl = globalThis.fetch, pa
       const jobs = [];
       for (const movie of xml.getElementsByTagName('parent')) {
         const id = movie.getAttribute('code');
-        const dates = [...new Set(Array.from(movie.getElementsByTagName('show'), s => s.getAttribute('opsdate')))].filter(d => d >= today);
+        const dates = [...new Set(Array.from(movie.getElementsByTagName('show'), s => s.getAttribute('opsdate')))].filter(d => d >= from);
         for (const date of dates) jobs.push({ id, date, label: `GSC ${movie.getAttribute('title')} ${date}` });
       }
       await run(jobs, async ({ id, date }) => {
@@ -77,7 +77,7 @@ export async function collectCatalogue({ fetch: fetchImpl = globalThis.fetch, pa
       await run([...movies.values()].map(m => ({ movie: m, label: `TGV dates ${m.name}` })), async ({ movie }) => {
         const dates = await json(`${base}/boxoffice/v1/moviesession_getsessionbusinessdates`, { movieid: movie.recid, location: '' });
         for (const date of dates.businessdates || []) {
-          if (date < today) continue;
+          if (date < from) continue;
           const locations = await json(`${base}/boxoffice/v1/moviesession_getmoviecinemas`, { movieid: movie.recid, businessday: date });
           for (const location of locations.locations || []) for (const cinema of location.cinemaids || []) {
             const venue = venues.find(c => c.cinema_id === cinema.cinemaid);

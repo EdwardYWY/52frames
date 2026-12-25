@@ -63,3 +63,21 @@ test('TGV list failing for another reason is still an error', async () => {
   const result = await collectCatalogue({ fetch, parseXml, chains: ['TGV'] });
   assert.deepEqual(result.errors, ['TGV catalogue nowselling: Chain returned an unsuccessful response']);
 });
+test('a refresh just after midnight still collects the night before', async () => {
+  const venues = fixture('gsc_locations.json');
+  const fetched = [];
+  const fetch = async url => {
+    const date = new URL(url).searchParams.get('oprndate');
+    if (date) fetched.push(date);
+    return { ok: true, json: async () => venues, text: async () => url.includes('getEpaymentMovie')
+      ? '<films><parent code="42" title="Test"><child><show opsdate="2026-12-23"/><show opsdate="2026-12-24"/><show opsdate="2026-12-25"/></child></parent></films>'
+      : '<locations parent_code="42" parent_title="Test"></locations>' };
+  };
+  const datesAt = async time => {
+    fetched.length = 0;
+    await collectCatalogue({ fetch, parseXml, chains: ['GSC'], now: new Date(`2026-12-25T${time}:00+08:00`) });
+    return [...fetched].sort();
+  };
+  assert.deepEqual(await datesAt('00:20'), ['2026-12-24', '2026-12-25']);
+  assert.deepEqual(await datesAt('06:00'), ['2026-12-25']);
+});
