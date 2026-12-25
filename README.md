@@ -324,9 +324,8 @@ python3 -m unittest discover -s tests -t .
 node --test "tests/js/*.test.mjs"     # or: npm test
 ```
 
-The JavaScript tests check the same counts, fields, after-midnight handling and title
-normalisation as the Python tests, and `parity.test.mjs` runs the Python parsers on the same fixtures
-and compares the output field by field. Node has no `DOMParser`, so the tests pass a small XML reader
+The JavaScript tests check the parsers' counts, fields and after-midnight handling, and
+`parity.test.mjs` runs the Python parsers on the same fixtures and compares the output field by field. Node has no `DOMParser`, so the tests pass a small XML reader
 (`tests/js/xml.mjs`) to the GSC parser.
 
 To time the movie view in a real browser (needs Playwright, which is not a project dependency),
