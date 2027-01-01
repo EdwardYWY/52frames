@@ -1,7 +1,7 @@
 {
   "name": "52 Frames",
   "short_name": "52 Frames",
-  "description": "GSC and TGV showtimes across Malaysia, on one page.",
+  "description": "GSC and TGV showtimes across Malaysia.",
   "start_url": "../",
   "display": "browser",
   "background_color": "#0c0d0f",
