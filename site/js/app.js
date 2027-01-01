@@ -1917,16 +1917,23 @@ function readAddress() {
 function addressFor() {
   const params = new URLSearchParams();
   const chains = selectedChains();
+  // A movie's link has the movie view's own filters. The page opens with them on the grid, which the view starts from.
+  const [region, cinema, hall] = (state.movieKey ? ["m-region", "m-cinema", "m-hall"] : ["region", "cinema", "hall"]).map($);
+  // A link to chosen cinemas names every region and both chains too: whoever opens it may have others
+  // remembered, and a cinema outside those would be dropped.
+  const exact = state.movieKey && chosenValues(cinema).length > 0;
   if (state.date) params.set("date", state.date);
-  if ($("region").value) params.set("region", $("region").value);
-  if (chains.length === 1) params.set("chain", chains[0]);
+  if (region.value || exact) params.set("region", region.value);
+  if (chains.length === 1 || (exact && chains.length)) params.set("chain", chains.join(","));
+  if (state.movieKey || state.page === "movies") {
+    for (const v of chosenValues(cinema)) params.append("cinema", v);
+    for (const v of chosenValues(hall)) params.append("hall", v);
+  }
   if (state.movieKey) {
     params.set("day", state.sheet.date);
     if (selectedGroup() === "cinema") params.set("group", "cinema");
   } else if (state.page === "movies") {
     if (searchText()) params.set("q", searchText());
-    for (const v of chosenValues($("cinema"))) params.append("cinema", v);
-    for (const v of chosenValues($("hall"))) params.append("hall", v);
     if ($("sort").value !== "shows") params.set("sort", $("sort").value);
     if (!$("hide-concerts").checked) params.set("concerts", "1");
   } else if (state.page === "cinemas") {

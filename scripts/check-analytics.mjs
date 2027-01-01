@@ -264,6 +264,24 @@ try {
     assert.equal(await page.locator("#star-count").textContent(),"1");
     assert.equal(await page.locator("#locate").getAttribute("aria-pressed"),"false");
     assert.deepEqual(errors,[]);
+    if (!baseline) {
+      // A copied movie link keeps the cinema and hall type, also for someone who remembers another region and chain.
+      const shown = () => page.evaluate(() => ({ count: document.querySelector("#m-count").textContent,
+        picked: ["m-region", "m-cinema", "m-hall"].map((id) => [...document.getElementById(id).selectedOptions].map((o) => o.value)) }));
+      await page.evaluate((hash) => { location.hash = hash; }, `#/movie/${encodeURIComponent(movieGroupKey(gscShows[0]))}`);
+      await page.locator("#m-schedule .trow").first().waitFor();
+      for (const id of ["m-cinema", "m-hall"]) await page.locator(`#${id}`).selectOption({index:1}, {force:true});
+      await page.waitForFunction(() => /cinema=.*hall=/.test(location.hash));
+      const sent = await shown();
+      assert.ok(sent.picked[1][0] && sent.picked[2][0]);
+      const link = page.url();
+      await page.evaluate(() => localStorage.setItem("showtimes:place", JSON.stringify({ region: "East Coast", chains: ["TGV"] })));
+      await page.goto("about:blank");
+      await page.goto(link);
+      await page.locator("#m-schedule .trow").first().waitFor();
+      assert.deepEqual(await shown(), sent);
+      assert.deepEqual(errors,[]);
+    }
     console.log(`PASS ${baseline?"baseline":"analytics"} ${mobile?"mobile":"desktop"} tag=${blocked==="module"?"module-blocked":blocked==="delayed"?"module-delayed":blocked?"blocked":"mocked"}: search, filters, dates, grouping, stars, location, GSC/TGV seats/prices, failure, booking, dialogs; no page errors`);
     await context.close();
   });
