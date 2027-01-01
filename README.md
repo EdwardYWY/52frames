@@ -140,7 +140,8 @@ npm run build
   setting starts from its default each time. Analytics records feature
   actions without sending the saved star list or precise location.
 - **Address**: the filters in use are kept in the address (`#/?date=2026-11-12&region=Northern&q=…`),
-  so a reload or a copied link opens the same view. The region and chains are also remembered
+  so a reload or a copied link opens the same view. A movie's link keeps the movie view's region,
+  cinemas, hall types and day. The region and chains are also remembered
   between visits (`localStorage`), like the stars; the address wins when it says otherwise.
 - **Started shows** in the movie view are folded behind "Show them" while there are shows still to
   come. On phones the poster and facts fold behind a Details button, so the schedule comes first.
