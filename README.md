@@ -188,6 +188,7 @@ the seat map excepted), so pick the nearest step instead of a one-off value.
 site/
   index.html        the page
   css/style.css
+  assets/           background pattern, the preview image for shared links (share.png), home screen icons
   js/models.js      normalizeTitle, showtime shape, distance (port of models.py)
   js/places.js      TGV cinema coordinates
   js/snapshot.js    the shared snapshot: pack / unpack / load
