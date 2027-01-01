@@ -30,6 +30,16 @@ test("index.html: the policy lets the page reach both chains", () => {
   }
 });
 
+test("index.html: the share preview and home screen icons exist, at the sizes given", () => {
+  const size = (path) => { const png = readFileSync(new URL(path, site)); return `${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`; };
+  const meta = (name) => new RegExp(`<meta property="${name}" content="([^"]*)">`).exec(html)[1];
+  assert.equal(size(meta("og:image").replace(meta("og:url"), "")), `${meta("og:image:width")}x${meta("og:image:height")}`);
+  assert.equal(size(/rel="apple-touch-icon" href="([^"]+)"/.exec(html)[1]), "180x180");
+  const manifest = JSON.parse(readFileSync(new URL(/rel="manifest" href="([^"]+)"/.exec(html)[1], site), "utf8"));
+  for (const icon of manifest.icons) assert.equal(size(`assets/${icon.src}`), icon.sizes);
+  assert.deepEqual(directives(html)["manifest-src"], ["'self'"]);
+});
+
 test("the page never turns text into markup or code", () => {
   for (const file of readdirSync(new URL("js/", site))) {
     const code = readFileSync(new URL(`js/${file}`, site), "utf8");
